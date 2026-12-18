@@ -1,0 +1,28 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- SQLitePCLRaw - use bundle package for consistent versions -->
+    <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
+    <!-- Native e_sqlite3. The bundle only requires >= 3.53.4; referencing it directly ships the newest SQLite. -->
+    <PackageVersion Include="SQLite" Version="3.55.0" />
+
+    <!-- Testing -->
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageVersion Include="NUnit" Version="5.0.0" />
+    <PackageVersion Include="NUnit3TestAdapter" Version="6.4.0" />
+
+    <!-- Benchmarking -->
+    <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
+
+    <!-- Source Generator: deliberately NOT the newest. -->
+    <!-- A generator can only load in compilers at least as new as the Roslyn it references. 4.14 (the .NET 9.0.300 SDK,
+         Visual Studio 17.14) is the oldest with GetInterceptableLocation for the query interceptors, so the generator
+         keeps working in every .NET 10/11 SDK and Visual Studio 2022 17.14+ / 2026. Visual Studio will keep offering
+         newer versions of these two packages: leave them. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+    <!-- 3.11 is the newest analyzers release not tied to a specific compiler (4.x/5.x need that compiler or newer). -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
+  </ItemGroup>
+</Project>

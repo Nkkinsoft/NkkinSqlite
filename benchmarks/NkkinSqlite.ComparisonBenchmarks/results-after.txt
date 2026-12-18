@@ -1,0 +1,28 @@
+# AFTER SQLite 3.53.4, .NET 9.0.23, X64, Ubuntu 24.04.5 LTS; 9 rounds
+# NkkinSqlite: native fast path = True
+# NkkinSqlite.RawProvider: native fast path = True
+Workload | Implementation | Median µs/op | Min µs/op | Max µs/op | Managed B/op
+Point read (scalar) | NkkinSoft.Sqlite | 0.350 | 0.333 | 0.428 | 56
+Point read (scalar) | NkkinSoft.Sqlite.RawProvider | 0.369 | 0.337 | 0.511 | 56
+Point read (scalar) | Microsoft.Data.Sqlite | 2.858 | 2.420 | 3.005 | 1032
+Point read (scalar) | SQLitePCLRaw (raw) | 1.569 | 1.502 | 2.975 | 112
+Map 128 rows (2 cols) | NkkinSoft.Sqlite | 12.241 | 12.188 | 14.624 | 5264
+Map 128 rows (2 cols) | NkkinSoft.Sqlite.RawProvider | 12.289 | 12.238 | 13.037 | 5264
+Map 128 rows (2 cols) | Microsoft.Data.Sqlite | 37.636 | 37.336 | 46.442 | 5968
+Map 128 rows (2 cols) | SQLitePCLRaw (raw) | 18.982 | 18.922 | 19.268 | 5368
+Map 1000 rows (7 cols, text/null) | NkkinSoft.Sqlite | 327.556 | 324.473 | 508.948 | 120600
+Map 1000 rows (7 cols, text/null) | NkkinSoft.Sqlite.RawProvider | 329.800 | 326.247 | 420.708 | 120600
+Map 1000 rows (7 cols, text/null) | Microsoft.Data.Sqlite | 928.403 | 919.106 | 1271.383 | 121344
+Map 1000 rows (7 cols, text/null) | SQLitePCLRaw (raw) | 470.110 | 466.473 | 510.319 | 120744
+Get object by PK | NkkinSoft.Sqlite | 0.632 | 0.630 | 0.637 | 128
+Get object by PK | NkkinSoft.Sqlite.RawProvider | 0.634 | 0.631 | 0.643 | 128
+Get object by PK | Microsoft.Data.Sqlite | 4.925 | 4.915 | 4.954 | 1256
+Get object by PK | SQLitePCLRaw (raw) | 3.502 | 3.496 | 4.662 | 248
+Single-row update | NkkinSoft.Sqlite | 0.927 | 0.921 | 0.929 | 56
+Single-row update | NkkinSoft.Sqlite.RawProvider | 0.925 | 0.919 | 0.927 | 56
+Single-row update | Microsoft.Data.Sqlite | 2.941 | 2.914 | 4.471 | 784
+Single-row update | SQLitePCLRaw (raw) | 2.194 | 2.191 | 2.212 | 120
+Insert 1000 rows in txn | NkkinSoft.Sqlite | 740.995 | 731.270 | 881.045 | 0
+Insert 1000 rows in txn | NkkinSoft.Sqlite.RawProvider | 733.340 | 726.255 | 872.585 | 0
+Insert 1000 rows in txn | Microsoft.Data.Sqlite | 1082.815 | 1044.290 | 1244.775 | 370344
+Insert 1000 rows in txn | SQLitePCLRaw (raw) | 727.630 | 653.960 | 795.840 | 312

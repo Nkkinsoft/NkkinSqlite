@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Run the suite on both shipped runtimes: dotnet test -f net10.0 / -f net11.0 (or no -f for both). -->
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants Condition="'$(UseNkkinRaw)' == 'true'">$(DefineConstants);NKKINSOFT_RAW</DefineConstants>
+    <!-- The generator is a ProjectReference here, so its package targets are not imported: enable interceptors directly. -->
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);NkkinSqlite.Generated</InterceptorsNamespaces>
+  </PropertyGroup>
+
+  <!-- CI: run the suite on the tuned native library (dotnet test -p:UseTunedNative=true with the package in a source). -->
+  <ItemGroup Condition="'$(UseTunedNative)' == 'true'">
+    <PackageReference Include="NkkinSoft.Sqlite.Native.Tuned" Version="3.55.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NUnit" Version="5.0.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="6.4.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Runs the source generator over the test models, so generated mappings are compiled and exercised. -->
+    <ProjectReference Include="..\..\NkkinSqlite\src\NkkinSqlite.SourceGenerators\NkkinSqlite.SourceGenerators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseNkkinRaw)' != 'true'">
+    <ProjectReference Include="..\..\NkkinSqlite\src\NkkinSqlite\NkkinSqlite.csproj" />
+    <ProjectReference Include="..\..\NkkinSqlite\src\NkkinSqlite.Async\NkkinSqlite.Async.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseNkkinRaw)' == 'true'">
+    <ProjectReference Include="../../NkkinSqlite/src/NkkinSqlite.RawProvider/NkkinSqlite.RawProvider.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    NkkinSoft.Sqlite.Native.Tuned: the "tuned" e_sqlite3 build (see ../README.md) for every desktop/server RID.
+
+    Pack after building the binaries into ../out/<rid>/ (CI does this; see .github/workflows/ci.yml):
+      dotnet pack native/package/NkkinSoft.Sqlite.Native.Tuned.csproj -c Release -o artifacts
+
+    Referencing the package replaces the stock e_sqlite3 from any other package (buildTransitive targets), so apps
+    only add one PackageReference.
+  -->
+  <PropertyGroup>
+    <!-- Any TFM works: the package carries no managed assembly. -->
+    <TargetFramework Condition="'$(PackTfm)' == ''">net10.0</TargetFramework>
+    <TargetFramework Condition="'$(PackTfm)' != ''">$(PackTfm)</TargetFramework>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <DevelopmentDependency>false</DevelopmentDependency>
+    <PackageId>NkkinSoft.Sqlite.Native.Tuned</PackageId>
+    <Version>3.55.0</Version>
+    <Authors>Nkkin</Authors>
+    <Description>Faster native SQLite (e_sqlite3) for NkkinSqlite: built from the official amalgamation with the same features as the stock binary, plus DEFAULT_MEMSTATUS=0, MAX_EXPR_DEPTH=0 and USE_ALLOCA. Replaces the stock e_sqlite3 when referenced.</Description>
+    <PackageTags>sqlite;native;e_sqlite3;nkkinsqlite;performance</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+    <!-- No managed code: the package only carries native assets and MSBuild logic. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NativeOut Condition="'$(NativeOut)' == ''">$(MSBuildThisFileDirectory)../out/</NativeOut>
+    <!-- Set to false to pack whatever RIDs are present (local testing); CI requires all of them. -->
+    <RequireAllRids Condition="'$(RequireAllRids)' == ''">true</RequireAllRids>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <NativeRid Include="win-x64;win-x86;win-arm64" File="e_sqlite3.dll" />
+    <NativeRid Include="linux-x64;linux-arm64;linux-musl-x64" File="libe_sqlite3.so" />
+    <!-- macOS: one universal (arm64 + x64) binary built under out/osx, published for both RIDs. -->
+    <NativeRid Include="osx-arm64;osx-x64" File="libe_sqlite3.dylib" Source="osx" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="buildTransitive/NkkinSoft.Sqlite.Native.Tuned.targets" Pack="true" PackagePath="buildTransitive/;build/" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <Target Name="AddNativeAssets" BeforeTargets="_GetPackageFiles">
+    <ItemGroup>
+      <_NativeFile Include="@(NativeRid->'$(NativeOut)%(Source)/%(File)')" Condition="'%(NativeRid.Source)' != ''" Rid="%(NativeRid.Identity)" File="%(NativeRid.File)" />
+      <_NativeFile Include="@(NativeRid->'$(NativeOut)%(Identity)/%(File)')" Condition="'%(NativeRid.Source)' == ''" Rid="%(NativeRid.Identity)" File="%(NativeRid.File)" />
+      <_MissingNative Include="@(_NativeFile)" Condition="!Exists('%(_NativeFile.Identity)')" />
+      <_NativePack Include="@(_NativeFile)" Condition="Exists('%(_NativeFile.Identity)')" />
+      <None Include="@(_NativePack)" Pack="true" PackagePath="runtimes/%(_NativePack.Rid)/native/%(_NativePack.File)" />
+    </ItemGroup>
+    <Error Condition="'$(RequireAllRids)' == 'true' And '@(_MissingNative)' != ''"
+           Text="Missing native builds: @(_MissingNative->'%(Rid)', ', '). Build them with native/build.sh / build.ps1, or pass -p:RequireAllRids=false." />
+  </Target>
+
+</Project>

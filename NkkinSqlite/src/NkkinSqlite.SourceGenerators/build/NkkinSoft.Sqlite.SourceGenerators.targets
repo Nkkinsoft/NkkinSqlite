@@ -1,0 +1,17 @@
+<Project>
+  <!--
+    NkkinSoft.Sqlite.SourceGenerators: turn on the LINQ query interceptors.
+
+    Inline queries such as db.Table<T>().Where(x => x.Id == id).First() are intercepted so each call site keeps its
+    SQL translation in a static field (the query still runs through the library's own translator, so results are
+    identical with or without them). Opt out with:
+      <NkkinSqliteInterceptors>false</NkkinSqliteInterceptors>
+    A .targets file (not .props) so that the property can be set anywhere in the project file.
+  -->
+  <ItemGroup>
+    <CompilerVisibleProperty Include="NkkinSqliteInterceptors" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(NkkinSqliteInterceptors)' != 'false'">
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);NkkinSqlite.Generated</InterceptorsNamespaces>
+  </PropertyGroup>
+</Project>

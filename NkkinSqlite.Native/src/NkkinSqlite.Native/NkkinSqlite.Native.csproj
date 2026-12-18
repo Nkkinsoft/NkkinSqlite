@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <LangVersion>15</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsAsErrors />
+    <NoWarn>IL2026;IL3050;IL2067;IL2070;IL2075;IL2072;CS1591</NoWarn>
+    <PublishAot>true</PublishAot>
+    <TrimMode>full</TrimMode>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <AssemblyName>NkkinSqlite.Native</AssemblyName>
+    <RootNamespace>NkkinSqlite.Native</RootNamespace>
+    <PackageId>NkkinSoft.Sqlite.Raw</PackageId>
+    <Description>Modern .NET 10/.NET 11 native SQLite provider for NkkinSqlite. Forked from SQLitePCLRaw.provider.e_sqlite3 with performance optimizations.</Description>
+    <PackageTags>sqlite;native;provider;net10;net11;aot;trimmable</PackageTags>
+    <RepositoryUrl>https://github.com/Nkkinsoft/NkkinSqlite</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <Copyright>Copyright 2024 Nkkin</Copyright>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SQLite" />
+  </ItemGroup>
+</Project>

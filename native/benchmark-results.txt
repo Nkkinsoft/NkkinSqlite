@@ -1,0 +1,256 @@
+===== e_sqlite3: shipped
+# NATIVE-shipped SQLite 3.53.4, .NET 9.0.23, X64, Ubuntu 24.04.5 LTS; 5 rounds
+# NkkinSqlite: native fast path = True
+# NkkinSqlite.RawProvider: native fast path = True
+Workload | Implementation | Median µs/op | Min µs/op | Max µs/op | Managed B/op
+Point read (scalar) | NkkinSoft.Sqlite | 0.340 | 0.317 | 0.377 | 24
+Point read (scalar) | NkkinSoft.Sqlite.RawProvider | 0.329 | 0.312 | 0.536 | 24
+Point read (scalar) | Microsoft.Data.Sqlite | 2.982 | 2.821 | 3.944 | 1032
+Point read (scalar) | SQLitePCLRaw (raw) | 1.607 | 1.595 | 1.690 | 112
+Map 128 rows (2 cols) | NkkinSoft.Sqlite | 12.541 | 12.185 | 15.790 | 5264
+Map 128 rows (2 cols) | NkkinSoft.Sqlite.RawProvider | 13.060 | 12.348 | 15.529 | 5264
+Map 128 rows (2 cols) | Microsoft.Data.Sqlite | 39.811 | 38.527 | 44.153 | 5968
+Map 128 rows (2 cols) | SQLitePCLRaw (raw) | 19.863 | 19.680 | 22.610 | 5368
+Map 1000 rows (7 cols, text/null) | NkkinSoft.Sqlite | 335.788 | 334.804 | 399.935 | 120600
+Map 1000 rows (7 cols, text/null) | NkkinSoft.Sqlite.RawProvider | 327.170 | 323.367 | 391.152 | 120600
+Map 1000 rows (7 cols, text/null) | Microsoft.Data.Sqlite | 1010.798 | 988.720 | 1143.369 | 121344
+Map 1000 rows (7 cols, text/null) | SQLitePCLRaw (raw) | 513.570 | 502.568 | 622.540 | 120744
+Get object by PK | NkkinSoft.Sqlite | 0.626 | 0.625 | 0.630 | 128
+Get object by PK | NkkinSoft.Sqlite.RawProvider | 0.607 | 0.604 | 0.621 | 128
+Get object by PK | Microsoft.Data.Sqlite | 4.984 | 4.952 | 6.220 | 1256
+Get object by PK | SQLitePCLRaw (raw) | 3.557 | 3.531 | 3.649 | 248
+Single-row update | NkkinSoft.Sqlite | 0.892 | 0.889 | 0.909 | 24
+Single-row update | NkkinSoft.Sqlite.RawProvider | 0.897 | 0.887 | 0.915 | 24
+Single-row update | Microsoft.Data.Sqlite | 3.071 | 3.048 | 3.536 | 784
+Single-row update | SQLitePCLRaw (raw) | 2.213 | 2.191 | 2.269 | 120
+Insert 1000 rows in txn | NkkinSoft.Sqlite | 893.745 | 807.790 | 1208.825 | 0
+Insert 1000 rows in txn | NkkinSoft.Sqlite.RawProvider | 876.325 | 734.805 | 1140.985 | 0
+Insert 1000 rows in txn | Microsoft.Data.Sqlite | 1296.430 | 1196.355 | 1674.810 | 370344
+Insert 1000 rows in txn | SQLitePCLRaw (raw) | 759.580 | 670.450 | 1014.820 | 312
+Async point read | NkkinSoft.Sqlite | 0.461 | 0.450 | 0.483 | 56
+Async point read | NkkinSoft.Sqlite.RawProvider | 0.434 | 0.433 | 0.478 | 56
+Async point read | Microsoft.Data.Sqlite | 2.507 | 2.437 | 2.530 | 1104
+Async point read | SQLitePCLRaw (raw) | 1.533 | 1.522 | 1.583 | 112
+Async get object by PK | NkkinSoft.Sqlite | 0.805 | 0.801 | 0.814 | 128
+Async get object by PK | NkkinSoft.Sqlite.RawProvider | 0.772 | 0.754 | 0.779 | 128
+Async get object by PK | Microsoft.Data.Sqlite | 4.226 | 4.183 | 5.512 | 1288
+Async get object by PK | SQLitePCLRaw (raw) | 3.624 | 3.559 | 4.150 | 248
+Point read (interpolated SQL) | NkkinSoft.Sqlite | 0.459 | 0.451 | 1.149 | 0
+Point read (interpolated SQL) | NkkinSoft.Sqlite.RawProvider | 0.415 | 0.413 | 0.666 | 0
+Point read (interpolated SQL) | Microsoft.Data.Sqlite | 2.461 | 2.427 | 2.761 | 1032
+Point read (interpolated SQL) | SQLitePCLRaw (raw) | 1.561 | 1.542 | 1.603 | 112
+InsertAll 1000 rows | NkkinSoft.Sqlite | 773.280 | 729.380 | 815.420 | 152
+InsertAll 1000 rows | NkkinSoft.Sqlite.RawProvider | 767.870 | 729.975 | 812.475 | 152
+InsertAll 1000 rows | Microsoft.Data.Sqlite | 1125.275 | 1073.075 | 1251.055 | 370344
+InsertAll 1000 rows | SQLitePCLRaw (raw) | 792.540 | 637.215 | 813.490 | 312
+File DB: autocommit insert | NkkinSoft.Sqlite (default pragmas) | 331.401 | 259.570 | 369.989 | 0
+File DB: autocommit insert | NkkinSoft.Sqlite + Balanced profile | 6.714 | 6.250 | 18.002 | 0
+File DB: autocommit insert | Microsoft.Data.Sqlite | 339.678 | 298.646 | 374.065 | 936
+File DB: autocommit insert | SQLitePCLRaw (raw) | 310.387 | 275.140 | 363.109 | 112
+LINQ Where(x => x.Id == id).First() | NkkinSoft.Sqlite | 2.143 | 1.970 | 2.584 | 1976
+LINQ Where(x => x.Id == id).First() | NkkinSoft.Sqlite.RawProvider | 2.168 | 1.937 | 2.346 | 1976
+LINQ Where(x => x.Id == id).First() | Microsoft.Data.Sqlite | 5.124 | 4.986 | 5.542 | 1256
+LINQ Where(x => x.Id == id).First() | SQLitePCLRaw (raw) | 3.998 | 3.559 | 4.097 | 248
+Row reader: map 1000 rows (7 cols) | NkkinSoft.Sqlite | 305.598 | 304.767 | 443.602 | 120600
+Row reader: map 1000 rows (7 cols) | NkkinSoft.Sqlite.RawProvider | 304.653 | 301.914 | 452.970 | 120600
+Row reader: map 1000 rows (7 cols) | Microsoft.Data.Sqlite | 1041.108 | 974.906 | 1307.100 | 121344
+Row reader: map 1000 rows (7 cols) | SQLitePCLRaw (raw) | 495.492 | 494.576 | 497.165 | 120744
+Prepared statement point read (reused) | NkkinSoft.Sqlite | 0.346 | 0.344 | 0.360 | 0
+Prepared statement point read (reused) | NkkinSoft.Sqlite.RawProvider | 0.347 | 0.345 | 0.374 | 0
+Prepared statement point read (reused) | Microsoft.Data.Sqlite | 0.842 | 0.841 | 1.006 | 528
+Prepared statement point read (reused) | SQLitePCLRaw (raw) | 0.318 | 0.317 | 0.350 | 0
+Parallel reads (4 workers, file DB) | NkkinSoft.Sqlite single connection | 3.271 | 3.271 | 3.271 | 0
+Parallel reads (4 workers, file DB) | NkkinSoft.Sqlite + read pool (4 readers) | 0.890 | 0.890 | 0.890 | 0
+
+===== e_sqlite3: baseline
+# NATIVE-baseline SQLite 3.54.1, .NET 9.0.23, X64, Ubuntu 24.04.5 LTS; 5 rounds
+# NkkinSqlite: native fast path = True
+# NkkinSqlite.RawProvider: native fast path = True
+Workload | Implementation | Median µs/op | Min µs/op | Max µs/op | Managed B/op
+Point read (scalar) | NkkinSoft.Sqlite | 0.327 | 0.237 | 0.454 | 24
+Point read (scalar) | NkkinSoft.Sqlite.RawProvider | 0.385 | 0.236 | 0.539 | 24
+Point read (scalar) | Microsoft.Data.Sqlite | 2.521 | 2.497 | 5.117 | 1032
+Point read (scalar) | SQLitePCLRaw (raw) | 1.332 | 1.295 | 1.588 | 112
+Map 128 rows (2 cols) | NkkinSoft.Sqlite | 11.263 | 9.322 | 12.089 | 5264
+Map 128 rows (2 cols) | NkkinSoft.Sqlite.RawProvider | 9.961 | 9.408 | 12.495 | 5264
+Map 128 rows (2 cols) | Microsoft.Data.Sqlite | 40.285 | 36.221 | 42.651 | 5968
+Map 128 rows (2 cols) | SQLitePCLRaw (raw) | 20.457 | 17.906 | 28.576 | 5368
+Map 1000 rows (7 cols, text/null) | NkkinSoft.Sqlite | 250.192 | 240.126 | 318.381 | 120600
+Map 1000 rows (7 cols, text/null) | NkkinSoft.Sqlite.RawProvider | 250.920 | 240.192 | 349.675 | 120600
+Map 1000 rows (7 cols, text/null) | Microsoft.Data.Sqlite | 998.148 | 941.420 | 1091.156 | 121344
+Map 1000 rows (7 cols, text/null) | SQLitePCLRaw (raw) | 466.542 | 451.214 | 489.490 | 120744
+Get object by PK | NkkinSoft.Sqlite | 0.505 | 0.476 | 0.720 | 128
+Get object by PK | NkkinSoft.Sqlite.RawProvider | 0.480 | 0.464 | 0.732 | 128
+Get object by PK | Microsoft.Data.Sqlite | 4.565 | 4.416 | 5.706 | 1256
+Get object by PK | SQLitePCLRaw (raw) | 3.031 | 2.938 | 4.390 | 248
+Single-row update | NkkinSoft.Sqlite | 0.709 | 0.706 | 0.729 | 24
+Single-row update | NkkinSoft.Sqlite.RawProvider | 0.706 | 0.705 | 0.713 | 24
+Single-row update | Microsoft.Data.Sqlite | 2.662 | 2.643 | 2.809 | 784
+Single-row update | SQLitePCLRaw (raw) | 1.825 | 1.813 | 1.878 | 120
+Insert 1000 rows in txn | NkkinSoft.Sqlite | 773.145 | 715.065 | 779.620 | 0
+Insert 1000 rows in txn | NkkinSoft.Sqlite.RawProvider | 728.370 | 714.900 | 809.045 | 0
+Insert 1000 rows in txn | Microsoft.Data.Sqlite | 1112.315 | 1101.760 | 1200.185 | 370344
+Insert 1000 rows in txn | SQLitePCLRaw (raw) | 537.745 | 536.845 | 705.635 | 312
+Async point read | NkkinSoft.Sqlite | 0.322 | 0.319 | 0.325 | 56
+Async point read | NkkinSoft.Sqlite.RawProvider | 0.312 | 0.310 | 0.315 | 56
+Async point read | Microsoft.Data.Sqlite | 2.258 | 2.246 | 2.284 | 1104
+Async point read | SQLitePCLRaw (raw) | 1.261 | 1.253 | 1.269 | 112
+Async get object by PK | NkkinSoft.Sqlite | 0.566 | 0.560 | 0.716 | 128
+Async get object by PK | NkkinSoft.Sqlite.RawProvider | 0.556 | 0.548 | 0.632 | 128
+Async get object by PK | Microsoft.Data.Sqlite | 3.662 | 3.623 | 4.197 | 1288
+Async get object by PK | SQLitePCLRaw (raw) | 3.083 | 2.934 | 4.090 | 248
+Point read (interpolated SQL) | NkkinSoft.Sqlite | 0.366 | 0.360 | 0.377 | 0
+Point read (interpolated SQL) | NkkinSoft.Sqlite.RawProvider | 0.327 | 0.318 | 0.343 | 0
+Point read (interpolated SQL) | Microsoft.Data.Sqlite | 2.282 | 2.235 | 2.447 | 1032
+Point read (interpolated SQL) | SQLitePCLRaw (raw) | 1.261 | 1.255 | 1.272 | 112
+InsertAll 1000 rows | NkkinSoft.Sqlite | 635.580 | 620.165 | 685.575 | 152
+InsertAll 1000 rows | NkkinSoft.Sqlite.RawProvider | 635.000 | 607.345 | 671.995 | 152
+InsertAll 1000 rows | Microsoft.Data.Sqlite | 1012.400 | 965.380 | 1193.320 | 370344
+InsertAll 1000 rows | SQLitePCLRaw (raw) | 657.085 | 534.820 | 705.335 | 312
+File DB: autocommit insert | NkkinSoft.Sqlite (default pragmas) | 295.851 | 260.341 | 335.474 | 0
+File DB: autocommit insert | NkkinSoft.Sqlite + Balanced profile | 6.850 | 6.087 | 17.221 | 0
+File DB: autocommit insert | Microsoft.Data.Sqlite | 335.727 | 273.488 | 355.927 | 936
+File DB: autocommit insert | SQLitePCLRaw (raw) | 303.322 | 268.810 | 329.628 | 112
+LINQ Where(x => x.Id == id).First() | NkkinSoft.Sqlite | 1.948 | 1.828 | 2.743 | 1976
+LINQ Where(x => x.Id == id).First() | NkkinSoft.Sqlite.RawProvider | 1.797 | 1.785 | 1.802 | 1976
+LINQ Where(x => x.Id == id).First() | Microsoft.Data.Sqlite | 4.427 | 4.418 | 5.294 | 1256
+LINQ Where(x => x.Id == id).First() | SQLitePCLRaw (raw) | 2.986 | 2.960 | 3.030 | 248
+Row reader: map 1000 rows (7 cols) | NkkinSoft.Sqlite | 237.287 | 233.145 | 239.833 | 120600
+Row reader: map 1000 rows (7 cols) | NkkinSoft.Sqlite.RawProvider | 234.899 | 232.029 | 239.825 | 120600
+Row reader: map 1000 rows (7 cols) | Microsoft.Data.Sqlite | 913.354 | 912.509 | 919.093 | 121344
+Row reader: map 1000 rows (7 cols) | SQLitePCLRaw (raw) | 463.633 | 452.570 | 518.327 | 120744
+Prepared statement point read (reused) | NkkinSoft.Sqlite | 0.254 | 0.253 | 0.258 | 0
+Prepared statement point read (reused) | NkkinSoft.Sqlite.RawProvider | 0.252 | 0.250 | 0.254 | 0
+Prepared statement point read (reused) | Microsoft.Data.Sqlite | 0.775 | 0.773 | 0.857 | 528
+Prepared statement point read (reused) | SQLitePCLRaw (raw) | 0.235 | 0.234 | 0.321 | 0
+Parallel reads (4 workers, file DB) | NkkinSoft.Sqlite single connection | 3.350 | 3.350 | 3.350 | 0
+Parallel reads (4 workers, file DB) | NkkinSoft.Sqlite + read pool (4 readers) | 0.969 | 0.969 | 0.969 | 0
+
+===== e_sqlite3: tuned
+# NATIVE-tuned SQLite 3.54.1, .NET 9.0.23, X64, Ubuntu 24.04.5 LTS; 5 rounds
+# NkkinSqlite: native fast path = True
+# NkkinSqlite.RawProvider: native fast path = True
+Workload | Implementation | Median µs/op | Min µs/op | Max µs/op | Managed B/op
+Point read (scalar) | NkkinSoft.Sqlite | 0.279 | 0.234 | 0.457 | 24
+Point read (scalar) | NkkinSoft.Sqlite.RawProvider | 0.283 | 0.238 | 0.444 | 24
+Point read (scalar) | Microsoft.Data.Sqlite | 2.720 | 2.587 | 2.960 | 1032
+Point read (scalar) | SQLitePCLRaw (raw) | 1.472 | 1.329 | 1.596 | 112
+Map 128 rows (2 cols) | NkkinSoft.Sqlite | 11.907 | 9.244 | 12.670 | 5264
+Map 128 rows (2 cols) | NkkinSoft.Sqlite.RawProvider | 12.437 | 9.258 | 12.936 | 5264
+Map 128 rows (2 cols) | Microsoft.Data.Sqlite | 40.082 | 36.932 | 42.388 | 5968
+Map 128 rows (2 cols) | SQLitePCLRaw (raw) | 20.187 | 19.394 | 22.126 | 5368
+Map 1000 rows (7 cols, text/null) | NkkinSoft.Sqlite | 254.785 | 245.199 | 313.954 | 120600
+Map 1000 rows (7 cols, text/null) | NkkinSoft.Sqlite.RawProvider | 316.641 | 245.196 | 331.614 | 120600
+Map 1000 rows (7 cols, text/null) | Microsoft.Data.Sqlite | 965.511 | 929.412 | 1055.611 | 121344
+Map 1000 rows (7 cols, text/null) | SQLitePCLRaw (raw) | 480.911 | 456.434 | 511.615 | 120744
+Get object by PK | NkkinSoft.Sqlite | 0.459 | 0.456 | 0.462 | 128
+Get object by PK | NkkinSoft.Sqlite.RawProvider | 0.464 | 0.461 | 0.467 | 128
+Get object by PK | Microsoft.Data.Sqlite | 4.884 | 4.466 | 6.177 | 1256
+Get object by PK | SQLitePCLRaw (raw) | 3.084 | 2.956 | 3.104 | 248
+Single-row update | NkkinSoft.Sqlite | 0.612 | 0.568 | 0.816 | 24
+Single-row update | NkkinSoft.Sqlite.RawProvider | 0.573 | 0.568 | 0.781 | 24
+Single-row update | Microsoft.Data.Sqlite | 2.519 | 2.486 | 3.753 | 784
+Single-row update | SQLitePCLRaw (raw) | 1.700 | 1.685 | 2.726 | 120
+Insert 1000 rows in txn | NkkinSoft.Sqlite | 696.425 | 668.490 | 807.120 | 0
+Insert 1000 rows in txn | NkkinSoft.Sqlite.RawProvider | 674.825 | 613.535 | 774.305 | 0
+Insert 1000 rows in txn | Microsoft.Data.Sqlite | 1232.420 | 1033.335 | 1280.905 | 370344
+Insert 1000 rows in txn | SQLitePCLRaw (raw) | 564.435 | 545.770 | 705.995 | 312
+Async point read | NkkinSoft.Sqlite | 0.288 | 0.286 | 0.427 | 56
+Async point read | NkkinSoft.Sqlite.RawProvider | 0.288 | 0.286 | 0.500 | 56
+Async point read | Microsoft.Data.Sqlite | 2.235 | 2.209 | 3.368 | 1104
+Async point read | SQLitePCLRaw (raw) | 1.276 | 1.274 | 1.283 | 112
+Async get object by PK | NkkinSoft.Sqlite | 0.515 | 0.511 | 0.532 | 128
+Async get object by PK | NkkinSoft.Sqlite.RawProvider | 0.505 | 0.505 | 0.507 | 128
+Async get object by PK | Microsoft.Data.Sqlite | 3.661 | 3.645 | 3.678 | 1288
+Async get object by PK | SQLitePCLRaw (raw) | 2.973 | 2.960 | 3.056 | 248
+Point read (interpolated SQL) | NkkinSoft.Sqlite | 0.304 | 0.301 | 0.312 | 0
+Point read (interpolated SQL) | NkkinSoft.Sqlite.RawProvider | 0.298 | 0.297 | 0.459 | 0
+Point read (interpolated SQL) | Microsoft.Data.Sqlite | 2.196 | 2.180 | 2.204 | 1032
+Point read (interpolated SQL) | SQLitePCLRaw (raw) | 1.274 | 1.267 | 1.278 | 112
+InsertAll 1000 rows | NkkinSoft.Sqlite | 575.720 | 570.760 | 618.640 | 152
+InsertAll 1000 rows | NkkinSoft.Sqlite.RawProvider | 579.515 | 572.680 | 621.700 | 152
+InsertAll 1000 rows | Microsoft.Data.Sqlite | 987.760 | 981.325 | 1126.025 | 370344
+InsertAll 1000 rows | SQLitePCLRaw (raw) | 652.130 | 516.005 | 695.910 | 312
+File DB: autocommit insert | NkkinSoft.Sqlite (default pragmas) | 287.884 | 269.971 | 359.321 | 0
+File DB: autocommit insert | NkkinSoft.Sqlite + Balanced profile | 7.856 | 5.727 | 18.800 | 0
+File DB: autocommit insert | Microsoft.Data.Sqlite | 304.543 | 282.820 | 349.647 | 936
+File DB: autocommit insert | SQLitePCLRaw (raw) | 284.154 | 271.284 | 399.319 | 112
+LINQ Where(x => x.Id == id).First() | NkkinSoft.Sqlite | 1.754 | 1.719 | 2.370 | 1976
+LINQ Where(x => x.Id == id).First() | NkkinSoft.Sqlite.RawProvider | 1.761 | 1.720 | 2.458 | 1976
+LINQ Where(x => x.Id == id).First() | Microsoft.Data.Sqlite | 4.663 | 4.454 | 5.819 | 1256
+LINQ Where(x => x.Id == id).First() | SQLitePCLRaw (raw) | 3.047 | 3.010 | 3.164 | 248
+Row reader: map 1000 rows (7 cols) | NkkinSoft.Sqlite | 231.388 | 230.262 | 345.468 | 120600
+Row reader: map 1000 rows (7 cols) | NkkinSoft.Sqlite.RawProvider | 232.794 | 231.724 | 332.915 | 120600
+Row reader: map 1000 rows (7 cols) | Microsoft.Data.Sqlite | 925.059 | 918.219 | 1008.648 | 121344
+Row reader: map 1000 rows (7 cols) | SQLitePCLRaw (raw) | 466.932 | 452.653 | 595.926 | 120744
+Prepared statement point read (reused) | NkkinSoft.Sqlite | 0.242 | 0.232 | 0.360 | 0
+Prepared statement point read (reused) | NkkinSoft.Sqlite.RawProvider | 0.320 | 0.234 | 0.356 | 0
+Prepared statement point read (reused) | Microsoft.Data.Sqlite | 0.802 | 0.782 | 1.018 | 528
+Prepared statement point read (reused) | SQLitePCLRaw (raw) | 0.254 | 0.239 | 0.383 | 0
+Parallel reads (4 workers, file DB) | NkkinSoft.Sqlite single connection | 3.190 | 3.190 | 3.190 | 0
+Parallel reads (4 workers, file DB) | NkkinSoft.Sqlite + read pool (4 readers) | 1.038 | 1.038 | 1.038 | 0
+
+===== e_sqlite3: tuned-mt
+# NATIVE-tuned-mt SQLite 3.54.1, .NET 9.0.23, X64, Ubuntu 24.04.5 LTS; 5 rounds
+# NkkinSqlite: native fast path = True
+# NkkinSqlite.RawProvider: native fast path = True
+Workload | Implementation | Median µs/op | Min µs/op | Max µs/op | Managed B/op
+Point read (scalar) | NkkinSoft.Sqlite | 0.197 | 0.194 | 0.409 | 24
+Point read (scalar) | NkkinSoft.Sqlite.RawProvider | 0.195 | 0.193 | 0.406 | 24
+Point read (scalar) | Microsoft.Data.Sqlite | 2.453 | 2.384 | 3.236 | 1032
+Point read (scalar) | SQLitePCLRaw (raw) | 1.303 | 1.282 | 1.351 | 112
+Map 128 rows (2 cols) | NkkinSoft.Sqlite | 6.938 | 6.584 | 9.582 | 5264
+Map 128 rows (2 cols) | NkkinSoft.Sqlite.RawProvider | 8.364 | 6.778 | 9.663 | 5264
+Map 128 rows (2 cols) | Microsoft.Data.Sqlite | 30.646 | 29.046 | 46.784 | 5968
+Map 128 rows (2 cols) | SQLitePCLRaw (raw) | 14.157 | 13.458 | 15.778 | 5368
+Map 1000 rows (7 cols, text/null) | NkkinSoft.Sqlite | 183.097 | 178.534 | 225.914 | 120600
+Map 1000 rows (7 cols, text/null) | NkkinSoft.Sqlite.RawProvider | 187.788 | 179.636 | 256.222 | 120600
+Map 1000 rows (7 cols, text/null) | Microsoft.Data.Sqlite | 708.617 | 704.249 | 906.331 | 121344
+Map 1000 rows (7 cols, text/null) | SQLitePCLRaw (raw) | 338.375 | 331.661 | 466.724 | 120744
+Get object by PK | NkkinSoft.Sqlite | 0.468 | 0.378 | 0.638 | 128
+Get object by PK | NkkinSoft.Sqlite.RawProvider | 0.402 | 0.374 | 0.583 | 128
+Get object by PK | Microsoft.Data.Sqlite | 4.709 | 4.209 | 5.468 | 1256
+Get object by PK | SQLitePCLRaw (raw) | 2.920 | 2.893 | 2.995 | 248
+Single-row update | NkkinSoft.Sqlite | 0.520 | 0.519 | 0.622 | 24
+Single-row update | NkkinSoft.Sqlite.RawProvider | 0.519 | 0.517 | 0.844 | 24
+Single-row update | Microsoft.Data.Sqlite | 2.510 | 2.361 | 3.177 | 784
+Single-row update | SQLitePCLRaw (raw) | 1.642 | 1.628 | 1.883 | 120
+Insert 1000 rows in txn | NkkinSoft.Sqlite | 608.465 | 604.775 | 610.340 | 0
+Insert 1000 rows in txn | NkkinSoft.Sqlite.RawProvider | 604.790 | 597.280 | 697.730 | 0
+Insert 1000 rows in txn | Microsoft.Data.Sqlite | 1034.710 | 1003.130 | 1047.300 | 370344
+Insert 1000 rows in txn | SQLitePCLRaw (raw) | 496.320 | 494.545 | 520.325 | 312
+Async point read | NkkinSoft.Sqlite | 0.290 | 0.249 | 0.382 | 56
+Async point read | NkkinSoft.Sqlite.RawProvider | 0.306 | 0.254 | 0.378 | 56
+Async point read | Microsoft.Data.Sqlite | 2.282 | 2.163 | 3.412 | 1104
+Async point read | SQLitePCLRaw (raw) | 1.532 | 1.235 | 1.933 | 112
+Async get object by PK | NkkinSoft.Sqlite | 0.434 | 0.430 | 0.447 | 128
+Async get object by PK | NkkinSoft.Sqlite.RawProvider | 0.435 | 0.427 | 0.464 | 128
+Async get object by PK | Microsoft.Data.Sqlite | 3.677 | 3.656 | 3.715 | 1288
+Async get object by PK | SQLitePCLRaw (raw) | 2.903 | 2.883 | 2.954 | 248
+Point read (interpolated SQL) | NkkinSoft.Sqlite | 0.261 | 0.259 | 0.278 | 0
+Point read (interpolated SQL) | NkkinSoft.Sqlite.RawProvider | 0.260 | 0.259 | 0.451 | 0
+Point read (interpolated SQL) | Microsoft.Data.Sqlite | 2.120 | 2.114 | 2.221 | 1032
+Point read (interpolated SQL) | SQLitePCLRaw (raw) | 1.239 | 1.236 | 1.255 | 112
+InsertAll 1000 rows | NkkinSoft.Sqlite | 582.780 | 515.860 | 729.830 | 152
+InsertAll 1000 rows | NkkinSoft.Sqlite.RawProvider | 570.890 | 514.705 | 591.300 | 152
+InsertAll 1000 rows | Microsoft.Data.Sqlite | 970.200 | 907.925 | 1232.845 | 370344
+InsertAll 1000 rows | SQLitePCLRaw (raw) | 625.895 | 489.885 | 676.640 | 312
+File DB: autocommit insert | NkkinSoft.Sqlite (default pragmas) | 271.591 | 266.680 | 358.435 | 0
+File DB: autocommit insert | NkkinSoft.Sqlite + Balanced profile | 7.844 | 6.330 | 17.692 | 0
+File DB: autocommit insert | Microsoft.Data.Sqlite | 298.562 | 287.217 | 345.169 | 936
+File DB: autocommit insert | SQLitePCLRaw (raw) | 292.821 | 261.440 | 411.176 | 112
+LINQ Where(x => x.Id == id).First() | NkkinSoft.Sqlite | 1.718 | 1.711 | 2.308 | 1976
+LINQ Where(x => x.Id == id).First() | NkkinSoft.Sqlite.RawProvider | 1.709 | 1.674 | 1.733 | 1976
+LINQ Where(x => x.Id == id).First() | Microsoft.Data.Sqlite | 4.227 | 4.147 | 4.540 | 1256
+LINQ Where(x => x.Id == id).First() | SQLitePCLRaw (raw) | 2.884 | 2.872 | 2.896 | 248
+Row reader: map 1000 rows (7 cols) | NkkinSoft.Sqlite | 169.274 | 168.349 | 170.272 | 120600
+Row reader: map 1000 rows (7 cols) | NkkinSoft.Sqlite.RawProvider | 168.949 | 168.884 | 176.634 | 120600
+Row reader: map 1000 rows (7 cols) | Microsoft.Data.Sqlite | 705.261 | 699.129 | 710.474 | 121344
+Row reader: map 1000 rows (7 cols) | SQLitePCLRaw (raw) | 331.426 | 329.122 | 425.044 | 120744
+Prepared statement point read (reused) | NkkinSoft.Sqlite | 0.191 | 0.190 | 0.231 | 0
+Prepared statement point read (reused) | NkkinSoft.Sqlite.RawProvider | 0.193 | 0.191 | 0.232 | 0
+Prepared statement point read (reused) | Microsoft.Data.Sqlite | 0.723 | 0.706 | 0.751 | 528
+Prepared statement point read (reused) | SQLitePCLRaw (raw) | 0.203 | 0.202 | 0.236 | 0
+Parallel reads (4 workers, file DB) | NkkinSoft.Sqlite single connection | 3.705 | 3.705 | 3.705 | 0
+Parallel reads (4 workers, file DB) | NkkinSoft.Sqlite + read pool (4 readers) | 1.052 | 1.052 | 1.052 | 0
+

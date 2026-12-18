@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>NkkinSqlite.Benchmarks</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.16.0-preview.2" />
+    <!-- 1.9.x and Microsoft.Data.Sqlite 9.x pulled in SQLitePCLRaw.lib.e_sqlite3 2.1.x (deprecated, vulnerable). -->
+    <PackageReference Include="sqlite-net-pcl" Version="1.11.285" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <!-- sqlite-net-pcl brings its own e_sqlite3 (SourceGear.sqlite3) with the same file names as the one NkkinSqlite
+         ships: keep a single native library so every library in the comparison runs on the same SQLite. -->
+    <PackageReference Include="SourceGear.sqlite3" Version="3.53.4" ExcludeAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\NkkinSqlite\src\NkkinSqlite\NkkinSqlite.csproj" />
+  </ItemGroup>
+
+</Project>

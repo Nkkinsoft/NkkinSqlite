@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NkkinSoft.Sqlite" Version="2.0.0-preview" Aliases="UpstreamOrm" />
+    <PackageReference Include="NkkinSoft.Sqlite.RawProvider" Version="2.0.0-preview" Aliases="ForkOrm" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="11.0.1" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  # Build everything (warnings are errors; AOT/trim analyzers run through IsAotCompatible) and run the suite on
+  # both runtimes and both providers, on every OS.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        provider: [pcl, raw]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Build libraries (net10.0 + net11.0)
+        run: dotnet build NkkinSqlite.sln -c Release
+      - name: Test (net10.0 + net11.0)
+        run: dotnet test tests/NkkinSqlite.Tests/NkkinSqlite.Tests.csproj -c Release -p:UseNkkinRaw=${{ matrix.provider == 'raw' }} --logger "trx;LogFilePrefix=${{ matrix.os }}-${{ matrix.provider }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.os }}-${{ matrix.provider }}
+          path: tests/NkkinSqlite.Tests/TestResults/*.trx
+
+  # Head-to-head numbers on every main build, kept as an artifact so regressions are visible over time.
+  benchmarks:
+    if: github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Comparison benchmarks (3 rounds)
+        run: dotnet run -c Release --project benchmarks/NkkinSqlite.ComparisonBenchmarks -- 3 "ci-${{ github.sha }}" | tee benchmark-results.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: benchmark-results.txt
+
+  # Tuned e_sqlite3 builds (see native/README.md).
+  native:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        profile: [tuned, max]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: bash native/build.sh ${{ matrix.profile }} 3.54.1 2026
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./native/build.ps1 -Profile ${{ matrix.profile }} -Version 3.54.1 -Year 2026
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e_sqlite3-${{ matrix.profile }}-${{ runner.os }}
+          path: native/out/**
+
+  # NuGet packages on version tags.
+  pack:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - run: dotnet pack NkkinSqlite.sln -c Release -o artifacts/packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: artifacts/packages/*.nupkg

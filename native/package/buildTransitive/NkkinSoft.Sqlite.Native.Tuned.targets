@@ -1,0 +1,53 @@
+<Project>
+  <!--
+    NkkinSoft.Sqlite.Native.Tuned: make this package's e_sqlite3 the one copied to the output.
+
+    Other packages in the graph (the stock "SQLite" / SQLitePCLRaw.lib.e_sqlite3) ship a native library with the same
+    file name for the same RIDs, and NuGet would otherwise copy whichever comes last (or fail publishing with
+    NETSDK1152). Right after NuGet resolves package assets, the stock file is removed for every RID this package
+    provides; RIDs it does not cover (Android, iOS, other architectures) keep the stock library.
+
+    Opt out (keep the stock library everywhere) with <NkkinSqliteUseTunedNative>false</NkkinSqliteUseTunedNative>.
+  -->
+  <Target Name="NkkinSqliteUseTunedNative"
+          AfterTargets="ResolvePackageAssets"
+          Condition="'$(NkkinSqliteUseTunedNative)' != 'false'">
+    <PropertyGroup>
+      <_NkkinTunedId>NkkinSoft.Sqlite.Native.Tuned</_NkkinTunedId>
+    </PropertyGroup>
+
+    <!-- RID-agnostic builds: runtimes/<rid>/native/* items, one per RID. -->
+    <ItemGroup>
+      <_NkkinTuned Include="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.NuGetPackageId)' == '$(_NkkinTunedId)'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_NkkinTunedRids>;@(_NkkinTuned->'%(RuntimeIdentifier)');</_NkkinTunedRids>
+    </PropertyGroup>
+    <ItemGroup>
+      <_NkkinStock Include="@(RuntimeTargetsCopyLocalItems)"
+                   Condition="'%(RuntimeTargetsCopyLocalItems.NuGetPackageId)' != '$(_NkkinTunedId)' And
+                              ('%(Filename)' == 'e_sqlite3' Or '%(Filename)' == 'libe_sqlite3') And
+                              $(_NkkinTunedRids.Contains(';%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier);'))" />
+      <RuntimeTargetsCopyLocalItems Remove="@(_NkkinStock)" />
+    </ItemGroup>
+
+    <!-- RID-specific builds and publishes: at most one native item per package. -->
+    <ItemGroup>
+      <_NkkinTunedRid Include="@(NativeCopyLocalItems)" Condition="'%(NativeCopyLocalItems.NuGetPackageId)' == '$(_NkkinTunedId)'" />
+      <_NkkinStockRid Include="@(NativeCopyLocalItems)"
+                      Condition="'@(_NkkinTunedRid)' != '' And '%(NativeCopyLocalItems.NuGetPackageId)' != '$(_NkkinTunedId)' And
+                                 ('%(Filename)' == 'e_sqlite3' Or '%(Filename)' == 'libe_sqlite3')" />
+      <NativeCopyLocalItems Remove="@(_NkkinStockRid)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Opted out: drop this package's binaries so the stock ones are the only candidates. -->
+  <Target Name="NkkinSqliteUseStockNative"
+          AfterTargets="ResolvePackageAssets"
+          Condition="'$(NkkinSqliteUseTunedNative)' == 'false'">
+    <ItemGroup>
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.NuGetPackageId)' == 'NkkinSoft.Sqlite.Native.Tuned'" />
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(NativeCopyLocalItems.NuGetPackageId)' == 'NkkinSoft.Sqlite.Native.Tuned'" />
+    </ItemGroup>
+  </Target>
+</Project>

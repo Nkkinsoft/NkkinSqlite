@@ -1,0 +1,42 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+TestResults/
+BenchmarkDotNet.Artifacts/
+*.binlog
+
+# NuGet
+*.nupkg
+*.snupkg
+**/packages/*
+!**/packages/build/
+
+# Visual Studio / Rider / VS Code user state
+.vs/
+.idea/
+*.user
+*.suo
+*.userprefs
+*.rsuser
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# Native builds (native/build.sh, native/build.ps1)
+native/out/
+native/obj/
+
+# Local benchmark/packaging artifacts
+artifacts/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Upstream reference clones
+sqlite-net/
+SQLitePCL.raw/

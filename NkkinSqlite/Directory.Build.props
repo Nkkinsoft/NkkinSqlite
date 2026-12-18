@@ -1,0 +1,40 @@
+<Project>
+  <PropertyGroup>
+    <VersionPrefix>2.0.0</VersionPrefix>
+    <VersionSuffix>preview.5</VersionSuffix>
+
+    <PackageProjectUrl>https://github.com/Nkkinsoft/NkkinSqlite</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Nkkinsoft/NkkinSqlite.git</RepositoryUrl>
+    <PackageTags>sqlite;orm;database;net10;net11;aot;trimmable;source-generator</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>PACKAGE-README.md</PackageReadmeFile>
+    <!-- Per-package icon from ../icons; a project overrides NkkinPackageIcon to pick its own. -->
+    <NkkinPackageIcon>nkkinsoft-sqlite.png</NkkinPackageIcon>
+    <PackageIcon>icon.png</PackageIcon>
+
+    <!-- Ship symbols as a separate .snupkg for the NuGet symbol server. -->
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+
+    <Authors>NkkinSoft</Authors>
+    <Company>NkkinSoft</Company>
+
+    <Deterministic>true</Deterministic>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- C# 15 with the .NET 11 SDK for every target; the libraries ship for both the LTS (.NET 10) and current (.NET 11) runtimes. -->
+    <LangVersion>15</LangVersion>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+
+    <IsTrimmable>true</IsTrimmable>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../PACKAGE-README.md" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)../sqlite-net/LICENSE.txt" Pack="true" PackagePath="/" />
+    <!-- Items evaluate after all properties, so this sees a project's NkkinPackageIcon override. -->
+    <None Include="$(MSBuildThisFileDirectory)../icons/$(NkkinPackageIcon)" Pack="true" PackagePath="icon.png" Visible="false" />
+  </ItemGroup>
+</Project>

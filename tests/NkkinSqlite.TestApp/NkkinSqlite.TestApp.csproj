@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- A console app, not a test project: the test packages that flow in through the NkkinSqlite.Tests reference
+         (Microsoft.NET.Test.Sdk, NUnit3TestAdapter / Microsoft Testing Platform) would otherwise generate a second
+         Main and fail the build with CS0017. -->
+    <IsTestProject>false</IsTestProject>
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+    <GenerateProgramFile>false</GenerateProgramFile>
+    <GenerateTestingPlatformEntryPoint>false</GenerateTestingPlatformEntryPoint>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\NkkinSqlite\src\NkkinSqlite\NkkinSqlite.csproj" />
+    <ProjectReference Include="..\..\NkkinSqlite\src\NkkinSqlite.Async\NkkinSqlite.Async.csproj" />
+    <ProjectReference Include="..\NkkinSqlite.Tests\NkkinSqlite.Tests.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>NkkinSqlite.RawProvider</AssemblyName>
+    <NkkinPackageIcon>nkkinsoft-sqlite-rawprovider.png</NkkinPackageIcon>
+    <PackageId>NkkinSoft.Sqlite.RawProvider</PackageId>
+    <Description>NkkinSoft SQLite ORM using the NkkinSoft.Sqlite.Raw native interop fork.</Description>
+    <DefineConstants>$(DefineConstants);NKKINSOFT_RAW</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);IL2026;IL3050;IL2067;IL2070;IL2075;IL2072;CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../NkkinSqlite/*.cs" Link="%(Filename)%(Extension)" />
+    <ProjectReference Include="../../../NkkinSqlite.Native/src/NkkinSqlite.Native/NkkinSqlite.Native.csproj" />
+  </ItemGroup>
+</Project>

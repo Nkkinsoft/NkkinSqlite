@@ -1,0 +1,36 @@
+<Project>
+  <PropertyGroup>
+    <Copyright>Copyright 2024 Nkkin</Copyright>
+    <Company>NkkinSoft</Company>
+    <Authors>NkkinSoft</Authors>
+    <PackageReadmeFile>PACKAGE-README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <Version>1.2.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.2.0.0</FileVersion>
+    <Description>Modern .NET 10/.NET 11 native SQLite provider for NkkinSqlite</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
+    <PackageTags>sqlite;native;provider;net10;net11;aot;trimmable</PackageTags>
+    <RepositoryUrl>https://github.com/Nkkinsoft/NkkinSqlite.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageOutputPath>$(MSBuildThisFileDirectory)nupkgs</PackageOutputPath>
+    <LangVersion>15</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishAot>true</PublishAot>
+    <TrimMode>full</TrimMode>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../PACKAGE-README.md" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)../SQLitePCL.raw/LICENSE.TXT" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)../SQLitePCL.raw/NOTICE.TXT" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)../icons/nkkinsoft-sqlite-raw.png" Pack="true" PackagePath="icon.png" Visible="false" />
+  </ItemGroup>
+</Project>

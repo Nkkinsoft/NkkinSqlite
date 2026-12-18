@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>NkkinSqlite</AssemblyName>
+    <PackageId>NkkinSoft.Sqlite</PackageId>
+    <AssemblyTitle>NkkinSqlite - Modern SQLite ORM for .NET 10 and .NET 11</AssemblyTitle>
+    <Description>A modernized, faster, lighter fork of sqlite-net targeting .NET 10 and .NET 11 (C# 15). Features: source generators for AOT/trimming, cached delegates, Span-based SQL building, zero-reflection hot path, nullable reference types fully enabled.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+
+    <DefineConstants>USE_SQLITEPCL_RAW;PROVIDER_e_sqlite3</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Suppress AOT/trimming warnings for reflection-based ORM (source generators planned for full AOT support) -->
+    <NoWarn>$(NoWarn);IL2026;IL3050;IL2067;IL2070;IL2075;IL2072;CS1591</NoWarn>
+  </PropertyGroup>
+
+  <!-- Per-target XML docs (a fixed DocumentationFile path would collide when multi-targeting). -->
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
+    <!-- Lifts the native library to the version in Directory.Packages.props (the bundle alone resolves its minimum). -->
+    <PackageReference Include="SQLite" />
+  </ItemGroup>
+
+</Project>

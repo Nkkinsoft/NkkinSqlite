@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>NkkinSqlite.Async</AssemblyName>
+    <NkkinPackageIcon>nkkinsoft-sqlite-async.png</NkkinPackageIcon>
+    <PackageId>NkkinSoft.Sqlite.Async</PackageId>
+    <AssemblyTitle>NkkinSqlite.Async - Async API for NkkinSqlite</AssemblyTitle>
+    <Description>
+      Modern async API for NkkinSqlite with true async support where available.
+      Uses ValueTask and IAsyncEnumerable for minimal allocations.
+    </Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NkkinSqlite\NkkinSqlite.csproj" />
+  </ItemGroup>
+
+</Project>

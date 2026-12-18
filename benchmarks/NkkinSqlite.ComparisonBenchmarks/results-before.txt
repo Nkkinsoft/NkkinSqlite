@@ -1,0 +1,26 @@
+# BEFORE SQLite 3.53.4, .NET 9.0.23, X64, Ubuntu 24.04.5 LTS; 9 rounds
+Workload | Implementation | Median µs/op | Min µs/op | Max µs/op | Managed B/op
+Point read (scalar) | NkkinSoft.Sqlite | 1.652 | 1.619 | 1.948 | 368
+Point read (scalar) | NkkinSoft.Sqlite.RawProvider | 1.725 | 1.611 | 2.203 | 288
+Point read (scalar) | Microsoft.Data.Sqlite | 2.824 | 2.448 | 7.805 | 1032
+Point read (scalar) | SQLitePCLRaw (raw) | 1.530 | 1.507 | 1.587 | 112
+Map 128 rows (2 cols) | NkkinSoft.Sqlite | 523.735 | 413.296 | 576.941 | 18424
+Map 128 rows (2 cols) | NkkinSoft.Sqlite.RawProvider | 160.217 | 141.517 | 359.775 | 18352
+Map 128 rows (2 cols) | Microsoft.Data.Sqlite | 39.233 | 38.755 | 194.659 | 5968
+Map 128 rows (2 cols) | SQLitePCLRaw (raw) | 20.079 | 20.000 | 26.324 | 5368
+Map 1000 rows (7 cols, text/null) | NkkinSoft.Sqlite | 2094.492 | 1868.568 | 2137.133 | 166560
+Map 1000 rows (7 cols, text/null) | NkkinSoft.Sqlite.RawProvider | 1193.466 | 1182.534 | 3810.109 | 166768
+Map 1000 rows (7 cols, text/null) | Microsoft.Data.Sqlite | 968.131 | 964.994 | 1262.217 | 121344
+Map 1000 rows (7 cols, text/null) | SQLitePCLRaw (raw) | 498.688 | 495.634 | 1319.161 | 120744
+Get object by PK | NkkinSoft.Sqlite | 2584.959 | 1971.268 | 2901.196 | 46376
+Get object by PK | NkkinSoft.Sqlite.RawProvider | 948.687 | 745.843 | 1136.455 | 46624
+Get object by PK | Microsoft.Data.Sqlite | 4.958 | 4.910 | 13.613 | 1256
+Get object by PK | SQLitePCLRaw (raw) | 3.516 | 3.503 | 5.568 | 248
+Single-row update | NkkinSoft.Sqlite | 2.234 | 2.226 | 2.634 | 352
+Single-row update | NkkinSoft.Sqlite.RawProvider | 2.224 | 2.219 | 9.346 | 264
+Single-row update | Microsoft.Data.Sqlite | 2.916 | 2.905 | 4.048 | 784
+Single-row update | SQLitePCLRaw (raw) | 2.192 | 2.189 | 2.572 | 120
+Insert 1000 rows in txn | NkkinSoft.Sqlite | 1038.410 | 988.615 | 1580.510 | 208504
+Insert 1000 rows in txn | NkkinSoft.Sqlite.RawProvider | 961.750 | 943.375 | 1461.230 | 208360
+Insert 1000 rows in txn | Microsoft.Data.Sqlite | 1107.430 | 1062.915 | 1276.350 | 370344
+Insert 1000 rows in txn | SQLitePCLRaw (raw) | 658.320 | 633.305 | 812.240 | 312

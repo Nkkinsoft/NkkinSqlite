@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>NkkinSqlite.SourceGenerators</AssemblyName>
+    <NkkinPackageIcon>nkkinsoft-sqlite-sourcegenerators.png</NkkinPackageIcon>
+    <PackageId>NkkinSoft.Sqlite.SourceGenerators</PackageId>
+    <AssemblyTitle>NkkinSqlite.SourceGenerators - Compile-time ORM mapping</AssemblyTitle>
+    <Description>Source generators for NkkinSqlite: compile-time ISQLiteTableMapping implementations for zero-reflection, AOT-safe, trimmable database operations, and interceptors that cache the SQL translation of inline LINQ queries per call site.</Description>
+    <!-- Roslyn components target netstandard2.0 so they load in every compiler host (dotnet CLI, Visual Studio,
+         Rider). Init/required members are supported through Polyfills.cs. -->
+    <TargetFrameworks>netstandard2.0</TargetFrameworks>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <!-- Not applicable to a compiler plug-in (and unsupported for netstandard2.0, which would warn). -->
+    <IsAotCompatible>false</IsAotCompatible>
+    <IsTrimmable>false</IsTrimmable>
+    <!-- No .snupkg: the symbol server only indexes lib/ assemblies, and a compiler plug-in has none, so the
+         package would be empty (NU5017). The generator's .pdb ships next to it under analyzers/ instead. -->
+    <IncludeSymbols>false</IncludeSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Enables the query interceptors in consuming projects (opt out with <NkkinSqliteInterceptors>false</NkkinSqliteInterceptors>). -->
+    <None Include="build/NkkinSoft.Sqlite.SourceGenerators.targets" Pack="true" PackagePath="build/;buildTransitive/" />
+  </ItemGroup>
+
+  <!-- Runs in the per-TFM inner build, where $(TargetPath) is set. (A BeforeTargets="_GetPackageFiles" hook runs in
+       the outer multi-targeting build, where it is empty, and the package shipped without the generator.) -->
+  <PropertyGroup>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);IncludeAnalyzerInPackage</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+
+  <Target Name="IncludeAnalyzerInPackage">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="$(TargetPath)" PackagePath="analyzers/dotnet/cs" />
+      <TfmSpecificPackageFile Include="$([System.IO.Path]::ChangeExtension('$(TargetPath)', '.pdb'))" PackagePath="analyzers/dotnet/cs" />
+    </ItemGroup>
+  </Target>
+
+</Project>
