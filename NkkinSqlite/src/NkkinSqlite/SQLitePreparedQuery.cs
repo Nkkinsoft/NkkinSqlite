@@ -84,6 +84,85 @@ public sealed class SQLitePreparedQuery : IDisposable
         return this;
     }
 
+    /// <summary>Binds a 32-bit integer directly without constructing an intermediate union.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public SQLitePreparedQuery Bind(int index, int value)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_statement.IsInUse)
+            throw new InvalidOperationException("The prepared query is executing on another thread.");
+        if ((uint)(index - 1) < 64)
+            _boundMask |= 1UL << (index - 1);
+        else
+            _clearAllNeeded = true;
+        if (_statement.Ptr != IntPtr.Zero)
+            NativeFast.sqlite3_bind_int(_statement.Ptr, index, value);
+        else
+            RawApi.sqlite3_bind_int(_statement.Handle, index, value);
+        return this;
+    }
+
+    /// <summary>Binds a 64-bit integer directly without constructing an intermediate union.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public SQLitePreparedQuery Bind(int index, long value)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_statement.IsInUse)
+            throw new InvalidOperationException("The prepared query is executing on another thread.");
+        if ((uint)(index - 1) < 64)
+            _boundMask |= 1UL << (index - 1);
+        else
+            _clearAllNeeded = true;
+        if (_statement.Ptr != IntPtr.Zero)
+            NativeFast.sqlite3_bind_int64(_statement.Ptr, index, value);
+        else
+            RawApi.sqlite3_bind_int64(_statement.Handle, index, value);
+        return this;
+    }
+
+    /// <summary>Binds a double directly without constructing an intermediate union.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public SQLitePreparedQuery Bind(int index, double value)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_statement.IsInUse)
+            throw new InvalidOperationException("The prepared query is executing on another thread.");
+        if ((uint)(index - 1) < 64)
+            _boundMask |= 1UL << (index - 1);
+        else
+            _clearAllNeeded = true;
+        if (_statement.Ptr != IntPtr.Zero)
+            NativeFast.sqlite3_bind_double(_statement.Ptr, index, value);
+        else
+            RawApi.sqlite3_bind_double(_statement.Handle, index, value);
+        return this;
+    }
+
+    /// <summary>Binds a string directly without constructing an intermediate union.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public SQLitePreparedQuery Bind(int index, string? value)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_statement.IsInUse)
+            throw new InvalidOperationException("The prepared query is executing on another thread.");
+        if ((uint)(index - 1) < 64)
+            _boundMask |= 1UL << (index - 1);
+        else
+            _clearAllNeeded = true;
+        if (value == null)
+        {
+            if (_statement.Ptr != IntPtr.Zero) NativeFast.sqlite3_bind_null(_statement.Ptr, index);
+            else RawApi.sqlite3_bind_null(_statement.Handle, index);
+        }
+        else
+        {
+            _hasHeapBindings = true;
+            if (_statement.Ptr != IntPtr.Zero) NativeFast.BindText(_statement.Ptr, index, value);
+            else RawApi.sqlite3_bind_text(_statement.Handle, index, value);
+        }
+        return this;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void RecordBoundParameter(int index, in SqlValue sqlValue)
     {
@@ -118,6 +197,24 @@ public sealed class SQLitePreparedQuery : IDisposable
         return Bind(index, value);
     }
 
+    /// <summary>Executes the statement with parameters already bound via <see cref="Bind{TValue}(int, TValue)"/>.</summary>
+    /// <returns>The number of rows changed.</returns>
+    public int Execute()
+    {
+        EnterNoArgs();
+        try
+        {
+            var result = SQLiteConnection.Step(_statement);
+            if (result == RawApi.SQLITE_DONE)
+                return _connection.Changes();
+            throw _connection.CreateStepException(result);
+        }
+        finally
+        {
+            Exit();
+        }
+    }
+
     /// <summary>Executes the statement; any arguments are bound to parameters 1..n first.</summary>
     /// <returns>The number of rows changed.</returns>
     public int Execute(params ReadOnlySpan<object?> args)
@@ -128,6 +225,25 @@ public sealed class SQLitePreparedQuery : IDisposable
             var result = SQLiteConnection.Step(_statement);
             if (result == RawApi.SQLITE_DONE)
                 return _connection.Changes();
+            throw _connection.CreateStepException(result);
+        }
+        finally
+        {
+            Exit();
+        }
+    }
+
+    /// <summary>Executes the statement with parameters already bound and returns the first column of the first row.</summary>
+    public T ExecuteScalar<T>()
+    {
+        EnterNoArgs();
+        try
+        {
+            var result = SQLiteConnection.Step(_statement);
+            if (result == RawApi.SQLITE_ROW)
+                return _connection.ReadScalar<T>(_statement, 0);
+            if (result == RawApi.SQLITE_DONE)
+                return default!;
             throw _connection.CreateStepException(result);
         }
         finally
@@ -169,11 +285,22 @@ public sealed class SQLitePreparedQuery : IDisposable
             if (result != RawApi.SQLITE_ROW)
                 throw _connection.CreateStepException(result);
 
+            var ptr = _statement.Ptr;
             var list = new List<T>(16);
             var materializer = RowMaterializer.Get(mapping, _statement, _connection);
-            list.Add((T)materializer.Read(_statement, _connection));
-            while ((result = SQLiteConnection.Step(_statement)) == RawApi.SQLITE_ROW)
+            if (materializer.Compiled is { } compiled && ptr != IntPtr.Zero)
+            {
+                var handle = _statement.Handle;
+                list.Add((T)compiled(ptr, handle, _connection));
+                while ((result = NativeFast.sqlite3_step(ptr)) == RawApi.SQLITE_ROW)
+                    list.Add((T)compiled(ptr, handle, _connection));
+            }
+            else
+            {
                 list.Add((T)materializer.Read(_statement, _connection));
+                while ((result = SQLiteConnection.Step(_statement)) == RawApi.SQLITE_ROW)
+                    list.Add((T)materializer.Read(_statement, _connection));
+            }
             if (result != RawApi.SQLITE_DONE)
                 throw _connection.CreateStepException(result);
             return list;
@@ -218,6 +345,23 @@ public sealed class SQLitePreparedQuery : IDisposable
         {
             Exit();
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void EnterNoArgs()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_statement.TryAcquireExclusive())
+            throw new InvalidOperationException("The prepared query is already executing (it is not thread-safe or re-entrant).");
+        if (_statement.Detached || _connection.IsDisposedInternal)
+        {
+            _statement.ReleaseExclusive();
+            throw new ObjectDisposedException(nameof(SQLiteConnection));
+        }
+
+        var staleMask = _prevBoundMask & ~_boundMask;
+        if (staleMask != 0)
+            ClearStaleBindings(staleMask);
     }
 
     private void Enter(ReadOnlySpan<object?> args)

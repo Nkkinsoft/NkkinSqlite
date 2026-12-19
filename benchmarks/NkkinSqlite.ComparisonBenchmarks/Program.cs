@@ -7,6 +7,7 @@ using Microsoft.Data.Sqlite;
 using SQLitePCL;
 using UpstreamConnection = UpstreamOrm::NkkinSqlite.SQLiteConnection;
 using ForkConnection = ForkOrm::NkkinSqlite.SQLiteConnection;
+using SqliteNetConnection = SQLite.SQLiteConnection;
 
 // Workloads -------------------------------------------------------------
 const string lookup = "SELECT Value FROM Data WHERE Id = $value";
@@ -29,6 +30,7 @@ var label = args.Length > 1 ? args[1] : "";
 Batteries.Init();
 using var upstream = new UpstreamConnection(":memory:");
 using var fork = new ForkConnection(":memory:");
+using var sqliteNet = new SqliteNetConnection(":memory:");
 using var microsoft = new SqliteConnection("Data Source=:memory:");
 microsoft.Open();
 Check(raw.sqlite3_open(":memory:", out var rawDb), raw.SQLITE_OK);
@@ -38,6 +40,7 @@ foreach (var sql in setup)
 {
     upstream.Execute(sql);
     fork.Execute(sql);
+    sqliteNet.Execute(sql);
     using var cmd = microsoft.CreateCommand(); cmd.CommandText = sql; cmd.ExecuteNonQuery();
     Check(raw.sqlite3_exec(native, sql), raw.SQLITE_OK);
 }
@@ -55,12 +58,14 @@ var insertRows = Enumerable.Range(1, 1000).Select(i => new Ins { Name = "row-" +
 Measure("Point read (scalar)", 20000, 42,
     () => upstream.ExecuteScalar<int>(lookup, 42),
     () => fork.ExecuteScalar<int>(lookup, 42),
+    () => sqliteNet.ExecuteScalar<int>("SELECT Value FROM Data WHERE Id = ?", 42),
     () => { using var cmd = Mds(lookup, 42); return Convert.ToInt32(cmd.ExecuteScalar()); },
     () => { using var stmt = RawStatement(lookup, 42); Check(raw.sqlite3_step(stmt), raw.SQLITE_ROW); return raw.sqlite3_column_int(stmt, 0); });
 
 Measure("Map 128 rows (2 cols)", 1000, 8256,
     () => Sum(upstream.Query<Data>(scan)),
     () => Sum(fork.Query<Data>(scan)),
+    () => Sum(sqliteNet.Query<Data>(scan)),
     () =>
     {
         using var cmd = Mds(scan);
@@ -83,6 +88,7 @@ Measure("Map 128 rows (2 cols)", 1000, 8256,
 Measure("Map 1000 rows (7 cols, text/null)", 100, 500500,
     () => WideSum(upstream.Query<Wide>(wideScan)),
     () => WideSum(fork.Query<Wide>(wideScan)),
+    () => WideSum(sqliteNet.Query<Wide>(wideScan)),
     () =>
     {
         using var cmd = Mds(wideScan);
@@ -110,6 +116,7 @@ Measure("Map 1000 rows (7 cols, text/null)", 100, 500500,
 Measure("Get object by PK", 20000, 77,
     () => upstream.Get<Wide>(77).Id,
     () => fork.Get<Wide>(77).Id,
+    () => sqliteNet.Get<Wide>(77).Id,
     () =>
     {
         using var cmd = microsoft.CreateCommand(); cmd.CommandText = wideByPk.Replace("?", "$id"); cmd.Parameters.AddWithValue("$id", 77);
@@ -132,6 +139,7 @@ Measure("Get object by PK", 20000, 77,
 Measure("Single-row update", 20000, 1,
     () => upstream.Execute(update, 1),
     () => fork.Execute(update, 1),
+    () => sqliteNet.Execute("UPDATE Data SET Value = Value + ? WHERE Id = 42", 1),
     () => { using var cmd = Mds(update, 1); return cmd.ExecuteNonQuery(); },
     () => { using var stmt = RawStatement(update, 1); Check(raw.sqlite3_step(stmt), raw.SQLITE_DONE); return raw.sqlite3_changes(native); });
 
@@ -149,6 +157,13 @@ Measure("Insert 1000 rows in txn", 20, 1000,
         foreach (var row in insertRows) fork.Insert(row);
         fork.Commit();
         return fork.Execute("DELETE FROM Ins");
+    },
+    () =>
+    {
+        sqliteNet.BeginTransaction();
+        foreach (var row in insertRows) sqliteNet.Insert(row);
+        sqliteNet.Commit();
+        return sqliteNet.Execute("DELETE FROM Ins");
     },
     () =>
     {
@@ -192,13 +207,13 @@ Measure("Insert 1000 rows in txn", 20, 1000,
 // Async API (completes synchronously when uncontended in both libraries) ---------------------------------
 var upstreamAsync = new UpstreamOrm::NkkinSqlite.SQLiteAsyncConnection(upstream);
 var forkAsync = new ForkOrm::NkkinSqlite.SQLiteAsyncConnection(fork);
-Measure("Async point read", 20000, 7,
+Measure4("Async point read", 20000, 7,
     () => upstreamAsync.ExecuteScalarAsync<int>(lookup, 7).GetAwaiter().GetResult(),
     () => forkAsync.ExecuteScalarAsync<int>(lookup, 7).GetAwaiter().GetResult(),
     () => { using var cmd = Mds(lookup, 7); return Convert.ToInt32(cmd.ExecuteScalarAsync().GetAwaiter().GetResult()); },
     () => { using var stmt = RawStatement(lookup, 7); Check(raw.sqlite3_step(stmt), raw.SQLITE_ROW); return raw.sqlite3_column_int(stmt, 0); });
 
-Measure("Async get object by PK", 20000, 77,
+Measure4("Async get object by PK", 20000, 77,
     () => upstreamAsync.GetAsync<Wide>(77).GetAwaiter().GetResult().Id,
     () => forkAsync.GetAsync<Wide>(77).GetAwaiter().GetResult().Id,
     () =>
@@ -216,7 +231,7 @@ Measure("Async get object by PK", 20000, 77,
     });
 
 var probe = 7;
-Measure("Point read (interpolated SQL)", 20000, 7,
+Measure4("Point read (interpolated SQL)", 20000, 7,
     () => upstream.ExecuteScalarSql<int>($"SELECT Value FROM Data WHERE Id = {probe}"),
     () => fork.ExecuteScalarSql<int>($"SELECT Value FROM Data WHERE Id = {probe}"),
     () => { using var cmd = Mds(lookup, 7); return Convert.ToInt32(cmd.ExecuteScalar()); },
@@ -225,6 +240,7 @@ Measure("Point read (interpolated SQL)", 20000, 7,
 Measure("InsertAll 1000 rows", 20, 1000,
     () => { upstream.InsertAll(insertRows); return upstream.Execute("DELETE FROM Ins"); },
     () => { fork.InsertAll(insertRows); return fork.Execute("DELETE FROM Ins"); },
+    () => { sqliteNet.InsertAll(insertRows); return sqliteNet.Execute("DELETE FROM Ins"); },
     () =>
     {
         using (var tx = microsoft.BeginTransaction())
@@ -299,6 +315,7 @@ var lookupId = 77;
 Measure("LINQ Where(x => x.Id == id).First()", 20000, 77,
     () => upstream.Table<Wide>().Where(x => x.Id == lookupId).First().Id,
     () => fork.Table<Wide>().Where(x => x.Id == lookupId).First().Id,
+    () => sqliteNet.Table<Wide>().Where(x => x.Id == lookupId).First().Id,
     () =>
     {
         using var cmd = microsoft.CreateCommand(); cmd.CommandText = wideByPk.Replace("?", "$id"); cmd.Parameters.AddWithValue("$id", lookupId);
@@ -309,7 +326,7 @@ Measure("LINQ Where(x => x.Id == id).First()", 20000, 77,
     },
     () => { using var stmt = RawStatement(wideByPk, lookupId); Check(raw.sqlite3_step(stmt), raw.SQLITE_ROW); return RawWide(stmt).Id; });
 
-Measure("Row reader: map 1000 rows (7 cols)", 100, 500500,
+Measure4("Row reader: map 1000 rows (7 cols)", 100, 500500,
     () => WideSum(upstream.Query(wideScan, static r => new Wide { Id = r.GetInt32(0), Name = r.GetString(1), Big = r.GetInt64(2), Score = r.GetDouble(3),
         Active = r.GetInt64(4) != 0, Created = new DateTime(r.GetInt64(5)), Maybe = r.IsNull(6) ? null : r.GetInt32(6) })),
     () => WideSum(fork.Query(wideScan, static r => new Wide { Id = r.GetInt32(0), Name = r.GetString(1), Big = r.GetInt64(2), Score = r.GetDouble(3),
@@ -344,7 +361,7 @@ prepMdsParam.Value = 7;
 prepMds.Prepare();
 Check(raw.sqlite3_prepare_v2(native, "SELECT Value FROM Data WHERE Id = ?", out var prepRaw), raw.SQLITE_OK);
 using var prepRawHandle = prepRaw;
-Measure("Prepared statement point read (reused)", 50000, 7,
+Measure4("Prepared statement point read (reused)", 50000, 7,
     () => prepUpstream.Bind(1, 7).ExecuteScalar<int>(),
     () => prepFork.Bind(1, 7).ExecuteScalar<int>(),
     () => { prepMdsParam.Value = 7; return Convert.ToInt32(prepMds.ExecuteScalar()); },
@@ -391,7 +408,7 @@ foreach (var pooled in new[] { false, true })
 // ------------------------------------------------------------------ round 4 workloads
 var compiledUpstream = UpstreamOrm::NkkinSqlite.SQLiteCompiledQuery.Create((UpstreamConnection c, int id) => c.Table<Wide>().Where(x => x.Id == id).FirstOrDefault());
 var compiledFork = ForkOrm::NkkinSqlite.SQLiteCompiledQuery.Create((ForkConnection c, int id) => c.Table<Wide>().Where(x => x.Id == id).FirstOrDefault());
-Measure("Compiled query: Where(x => x.Id == id).FirstOrDefault()", 20000, 77,
+Measure4("Compiled query: Where(x => x.Id == id).FirstOrDefault()", 20000, 77,
     () => compiledUpstream.Invoke(upstream, lookupId)!.Id,
     () => compiledFork.Invoke(fork, lookupId)!.Id,
     () =>
@@ -406,7 +423,7 @@ Measure("Compiled query: Where(x => x.Id == id).FirstOrDefault()", 20000, 77,
 
 int[] someIds = [3, 77, 500];
 const string wideIn3 = "SELECT Id, Name, Big, Score, Active, Created, Maybe FROM Wide WHERE Id IN (?, ?, ?)";
-Measure("LINQ ids.Contains(x.Id), 3 ids, ToList()", 20000, 580,
+Measure4("LINQ ids.Contains(x.Id), 3 ids, ToList()", 20000, 580,
     () => upstream.Table<Wide>().Where(x => someIds.Contains(x.Id)).ToList().Sum(w => w.Id),
     () => fork.Table<Wide>().Where(x => someIds.Contains(x.Id)).ToList().Sum(w => w.Id),
     () =>
@@ -435,10 +452,12 @@ Measure("LINQ ids.Contains(x.Id), 3 ids, ToList()", 20000, 580,
 // ------------------------------------------------------------------ round 5 workloads
 var wideUp = upstream.Query<Wide>(wideScan);
 var wideFork = fork.Query<Wide>(wideScan);
+var wideSnp = sqliteNet.Query<Wide>(wideScan);
 const string wideUpdate = "UPDATE Wide SET Name = ?, Big = ?, Score = ?, Active = ?, Created = ?, Maybe = ? WHERE Id = ?";
 Measure("UpdateAll 1000 rows (7 cols)", 20, 1000,
     () => upstream.UpdateAll(wideUp),
     () => fork.UpdateAll(wideFork),
+    () => sqliteNet.UpdateAll(wideSnp),
     () =>
     {
         using var tx = microsoft.BeginTransaction();
@@ -535,6 +554,9 @@ static void Check(int actual, int expected)
 }
 
 void Measure(string workload, int operations, int expected, params Func<int>[] implementations) =>
+    MeasureNamed(workload, operations, expected, ["NkkinSoft.Sqlite", "NkkinSoft.Sqlite.RawProvider", "sqlite-net-pcl", "Microsoft.Data.Sqlite", "SQLitePCLRaw (raw)"], implementations);
+
+void Measure4(string workload, int operations, int expected, params Func<int>[] implementations) =>
     MeasureNamed(workload, operations, expected, ["NkkinSoft.Sqlite", "NkkinSoft.Sqlite.RawProvider", "Microsoft.Data.Sqlite", "SQLitePCLRaw (raw)"], implementations);
 
 void MeasureNamed(string workload, int operations, int expected, string[] names, Func<int>[] implementations)
@@ -574,7 +596,7 @@ public sealed class Data { public int Id { get; set; } public int Value { get; s
 
 public sealed class Wide
 {
-    [UpstreamOrm::NkkinSqlite.PrimaryKey, ForkOrm::NkkinSqlite.PrimaryKey] public int Id { get; set; }
+    [UpstreamOrm::NkkinSqlite.PrimaryKey, ForkOrm::NkkinSqlite.PrimaryKey, SQLite.PrimaryKey] public int Id { get; set; }
     public string? Name { get; set; }
     public long Big { get; set; }
     public double Score { get; set; }
@@ -585,7 +607,7 @@ public sealed class Wide
 
 public sealed class Ins
 {
-    [UpstreamOrm::NkkinSqlite.PrimaryKey, UpstreamOrm::NkkinSqlite.AutoIncrement, ForkOrm::NkkinSqlite.PrimaryKey, ForkOrm::NkkinSqlite.AutoIncrement] public int Id { get; set; }
+    [UpstreamOrm::NkkinSqlite.PrimaryKey, UpstreamOrm::NkkinSqlite.AutoIncrement, ForkOrm::NkkinSqlite.PrimaryKey, ForkOrm::NkkinSqlite.AutoIncrement, SQLite.PrimaryKey, SQLite.AutoIncrement] public int Id { get; set; }
     public string Name { get; set; } = "";
     public int Value { get; set; }
 }

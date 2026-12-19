@@ -81,15 +81,34 @@ internal sealed class QuerySlot
 /// </summary>
 internal sealed class QueryTemplate
 {
-    private SqlWithSuffix? _last;
+    private const int MaxDirectInCount = 8;
 
-    public QueryTemplate(TableMapping mapping, string sql, QuerySlot[] slots, bool reusable, bool hasSuffix)
+    private SqlWithSuffix? _last;
+    private readonly int _inSlotIndex;
+    private readonly int _inStart;
+    private readonly int _inLength;
+    private readonly InVariant?[]? _inVariants;
+
+    public QueryTemplate(
+        TableMapping mapping,
+        string sql,
+        QuerySlot[] slots,
+        bool reusable,
+        bool hasSuffix,
+        int inSlotIndex = -1,
+        int inStart = 0,
+        int inLength = 0)
     {
         Mapping = mapping;
         Sql = sql;
         Slots = slots;
         Reusable = reusable;
         HasSuffix = hasSuffix;
+        _inSlotIndex = reusable && inSlotIndex >= 0 ? inSlotIndex : -1;
+        _inStart = inStart;
+        _inLength = inLength;
+        if (_inSlotIndex >= 0)
+            _inVariants = new InVariant?[MaxDirectInCount + 1];
     }
 
     public TableMapping Mapping { get; }
@@ -110,20 +129,22 @@ internal sealed class QueryTemplate
     /// bound LIMIT makes SQLite re-prepare the statement on every bind; the last combination is cached so the same
     /// string instance (and therefore the statement cache's identity slot) is reused.
     /// </summary>
-    public string GetSql(int? limit, int? offset)
+    public string GetSql(int? limit, int? offset) => GetSql(Sql, ref _last, HasSuffix, limit, offset);
+
+    private static string GetSql(string baseSql, ref SqlWithSuffix? cache, bool hasSuffix, int? limit, int? offset)
     {
-        if (!HasSuffix || (limit == null && offset == null))
-            return Sql;
-        var last = _last;
+        if (!hasSuffix || (limit == null && offset == null))
+            return baseSql;
+        var last = Volatile.Read(ref cache);
         if (last != null && last.Limit == limit && last.Offset == offset)
             return last.Sql;
 
-        var sb = new StringBuilder(Sql, Sql.Length + 32);
+        var sb = new StringBuilder(baseSql, baseSql.Length + 32);
         sb.Append(" limit ").Append(limit ?? -1); // SQLite needs LIMIT before OFFSET; -1 means "no limit"
         if (offset.HasValue)
             sb.Append(" offset ").Append(offset.Value);
         var sql = sb.ToString();
-        _last = new SqlWithSuffix(limit, offset, sql);
+        Volatile.Write(ref cache, new SqlWithSuffix(limit, offset, sql));
         return sql;
     }
 
@@ -160,6 +181,114 @@ internal sealed class QueryTemplate
             args[i] = slot.Prepare(ExpressionEvaluator.Evaluate(node), connection);
         }
         return args;
+    }
+
+    /// <summary>
+    /// Evaluates SQL and arguments for query execution, rewriting a single small <c>Contains</c> collection (0–8
+    /// elements) to a cached <c>IN (?, …)</c> parameter list to avoid JSON serialization and <c>json_each</c>.
+    /// </summary>
+    public (string Sql, object?[] Args) BuildExecution(List<LambdaExpression> wheres, SQLiteConnection connection, int? limit, int? offset)
+    {
+        if (_inSlotIndex < 0)
+            return (GetSql(limit, offset), EvaluateArgs(wheres, connection));
+
+        var inSlot = Slots[_inSlotIndex];
+        var rawValue = ExpressionEvaluator.Evaluate(ExpressionPath.Navigate(wheres[inSlot.Where].Body, inSlot.Path));
+        if (rawValue is not ICollection collection || collection.Count > MaxDirectInCount)
+        {
+            var sql = GetSql(limit, offset);
+            var fallbackArgs = new object?[Slots.Length];
+            for (var i = 0; i < Slots.Length; i++)
+            {
+                if (i == _inSlotIndex)
+                {
+                    fallbackArgs[i] = inSlot.Prepare(rawValue, connection);
+                }
+                else
+                {
+                    var slot = Slots[i];
+                    var node = ExpressionPath.Navigate(wheres[slot.Where].Body, slot.Path);
+                    fallbackArgs[i] = slot.Prepare(ExpressionEvaluator.Evaluate(node), connection);
+                }
+            }
+            return (sql, fallbackArgs);
+        }
+
+        var n = collection.Count;
+        var variant = GetInVariant(n);
+        var execSql = GetSql(variant.BaseSql, ref variant.Last, HasSuffix, limit, offset);
+        var totalArgs = Slots.Length - 1 + n;
+        if (totalArgs == 0)
+            return (execSql, []);
+
+        var args = new object?[totalArgs];
+        for (var i = 0; i < _inSlotIndex; i++)
+        {
+            var slot = Slots[i];
+            var node = ExpressionPath.Navigate(wheres[slot.Where].Body, slot.Path);
+            args[i] = slot.Prepare(ExpressionEvaluator.Evaluate(node), connection);
+        }
+
+        var write = _inSlotIndex;
+        var enumType = inSlot.EnumType;
+        if (enumType == null && collection is int[] intArray)
+        {
+            for (var k = 0; k < intArray.Length; k++)
+                args[write++] = intArray[k];
+        }
+        else if (enumType == null && collection is List<int> intList)
+        {
+            for (var k = 0; k < intList.Count; k++)
+                args[write++] = intList[k];
+        }
+        else if (enumType == null && collection is string?[] strArray)
+        {
+            for (var k = 0; k < strArray.Length; k++)
+                args[write++] = strArray[k];
+        }
+        else
+        {
+            foreach (var item in collection)
+                args[write++] = QueryValues.Normalize(item, enumType);
+        }
+
+        for (var i = _inSlotIndex + 1; i < Slots.Length; i++)
+        {
+            var slot = Slots[i];
+            var node = ExpressionPath.Navigate(wheres[slot.Where].Body, slot.Path);
+            args[write++] = slot.Prepare(ExpressionEvaluator.Evaluate(node), connection);
+        }
+        return (execSql, args);
+    }
+
+    private InVariant GetInVariant(int count)
+    {
+        var variants = _inVariants!;
+        var variant = Volatile.Read(ref variants[count]);
+        if (variant != null)
+            return variant;
+
+        var inClause = count switch
+        {
+            0 => " in ()",
+            1 => " in (?)",
+            2 => " in (?, ?)",
+            3 => " in (?, ?, ?)",
+            4 => " in (?, ?, ?, ?)",
+            5 => " in (?, ?, ?, ?, ?)",
+            6 => " in (?, ?, ?, ?, ?, ?)",
+            7 => " in (?, ?, ?, ?, ?, ?, ?)",
+            _ => " in (?, ?, ?, ?, ?, ?, ?, ?)",
+        };
+        var baseSql = string.Concat(Sql.AsSpan(0, _inStart), inClause, Sql.AsSpan(_inStart + _inLength));
+        var created = new InVariant(baseSql);
+        return Interlocked.CompareExchange(ref variants[count], created, null) ?? created;
+    }
+
+    private sealed class InVariant(string baseSql)
+    {
+        public string BaseSql { get; } = baseSql;
+        public SqlWithSuffix? Last;
     }
 
     private sealed record SqlWithSuffix(int? Limit, int? Offset, string Sql);

@@ -149,7 +149,7 @@ public sealed partial class TableQuery<T>
         ArgumentNullException.ThrowIfNull(asyncConnection);
         if (_customSql != null)
             return asyncConnection.StreamCore<T>(_customSql, _customArgs ?? [], reader: null, _mapping, cancellationToken);
-        var (sql, args) = Build(QueryKind.Select, null);
+        var (sql, args) = BuildForExecution(QueryKind.Select, null);
         return asyncConnection.StreamCore<T>(sql, args, reader: null, _mapping, cancellationToken);
     }
 }

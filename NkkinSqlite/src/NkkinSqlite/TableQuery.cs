@@ -115,14 +115,14 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
     /// <summary>Counts matching rows (ignores ordering, Take and Skip).</summary>
     public int Count()
     {
-        var (sql, args) = Build(QueryKind.Count, null);
+        var (sql, args) = BuildForExecution(QueryKind.Count, null);
         return _connection.ExecuteScalar<int>(sql, (ReadOnlySpan<object?>)args);
     }
 
     /// <summary>Returns whether any row matches (stops at the first match).</summary>
     public bool Any()
     {
-        var (sql, args) = Build(QueryKind.Exists, null);
+        var (sql, args) = BuildForExecution(QueryKind.Exists, null);
         return _connection.ExecuteScalar<int>(sql, (ReadOnlySpan<object?>)args) != 0;
     }
 
@@ -133,7 +133,7 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
     /// <returns>The number of rows deleted.</returns>
     public int Delete()
     {
-        var (sql, args) = Build(QueryKind.Delete, null);
+        var (sql, args) = BuildForExecution(QueryKind.Delete, null);
         return _connection.Execute(sql, (ReadOnlySpan<object?>)args);
     }
 
@@ -146,7 +146,7 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
         ArgumentNullException.ThrowIfNull(asyncConnection);
         if (_customSql != null)
             return asyncConnection.QueryAsync<T>(_customSql, cancellationToken, _customArgs ?? []);
-        var (sql, args) = Build(QueryKind.Select, null);
+        var (sql, args) = BuildForExecution(QueryKind.Select, null);
         return asyncConnection.QueryAsync<T>(sql, cancellationToken, args);
     }
 
@@ -154,7 +154,7 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
     public ValueTask<int> CountAsync(SQLiteAsyncConnection asyncConnection, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(asyncConnection);
-        var (sql, args) = Build(QueryKind.Count, null);
+        var (sql, args) = BuildForExecution(QueryKind.Count, null);
         return asyncConnection.ExecuteScalarAsync<int>(sql, cancellationToken, args);
     }
 
@@ -162,7 +162,7 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
     public async ValueTask<bool> AnyAsync(SQLiteAsyncConnection asyncConnection, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(asyncConnection);
-        var (sql, args) = Build(QueryKind.Exists, null);
+        var (sql, args) = BuildForExecution(QueryKind.Exists, null);
         return await asyncConnection.ExecuteScalarAsync<int>(sql, cancellationToken, args).ConfigureAwait(false) != 0;
     }
 
@@ -171,7 +171,7 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
     {
         if (_customSql != null)
             return _connection.DeferredQuery<T>(_customSql, _customArgs ?? []);
-        var (sql, args) = Build(QueryKind.Select, null);
+        var (sql, args) = BuildForExecution(QueryKind.Select, null);
         return _connection.DeferredQuery<T>(sql, args);
     }
 
@@ -197,7 +197,7 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
     {
         if (_customSql != null)
             return _connection.Query<T>(_customSql, _customArgs ?? []);
-        var (sql, args) = Build(QueryKind.Select, limitOverride);
+        var (sql, args) = BuildForExecution(QueryKind.Select, limitOverride);
         return _connection.QueryCore<T>(_mapping, sql, args, null);
     }
 
@@ -209,7 +209,7 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
             value = list.Count > 0 ? list[0] : default!;
             return list.Count > 0;
         }
-        var (sql, args) = Build(QueryKind.Select, 1);
+        var (sql, args) = BuildForExecution(QueryKind.Select, 1);
         return _connection.TryQueryFirstCore(_mapping, sql, args, out value);
     }
 
@@ -228,16 +228,25 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
     private (string Sql, object?[] Args) Build(QueryKind kind, int? limitOverride)
     {
         var template = GetTemplate(kind);
-        var limit = (_limit, limitOverride) switch
-        {
-            (int l, int o) => Math.Min(l, o),
-            (int l, null) => l,
-            (null, int o) => o,
-            _ => (int?)null,
-        };
+        var limit = ResolveLimit(limitOverride);
         var sql = kind == QueryKind.Select ? template.GetSql(limit, _offset) : template.Sql;
         return (sql, template.EvaluateArgs(_whereExpressions, _connection));
     }
+
+    private (string Sql, object?[] Args) BuildForExecution(QueryKind kind, int? limitOverride)
+    {
+        var template = GetTemplate(kind);
+        var limit = ResolveLimit(limitOverride);
+        return template.BuildExecution(_whereExpressions, _connection, kind == QueryKind.Select ? limit : null, kind == QueryKind.Select ? _offset : null);
+    }
+
+    private int? ResolveLimit(int? limitOverride) => (_limit, limitOverride) switch
+    {
+        (int l, int o) => Math.Min(l, o),
+        (int l, null) => l,
+        (null, int o) => o,
+        _ => (int?)null,
+    };
 
     private QueryTemplate GetTemplate(QueryKind kind)
     {

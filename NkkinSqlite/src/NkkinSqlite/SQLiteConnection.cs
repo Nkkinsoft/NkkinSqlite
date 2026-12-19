@@ -1416,6 +1416,40 @@ public sealed partial class SQLiteConnection : IDisposable
         }
     }
 
+    internal TResult RunInTransaction<TState, TResult>(TState state, Func<TState, TResult> func)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (CanBeginOuterTransaction)
+        {
+            BeginTransaction();
+            try
+            {
+                var value = func(state);
+                Commit();
+                return value;
+            }
+            catch
+            {
+                Rollback();
+                throw;
+            }
+        }
+
+        var savepoint = SaveTransactionPoint();
+        try
+        {
+            var result = func(state);
+            Release(savepoint);
+            return result;
+        }
+        catch
+        {
+            Rollback();
+            throw;
+        }
+    }
+
     /// <summary>
     /// Executes an action within a transaction (async-compatible).
     /// </summary>

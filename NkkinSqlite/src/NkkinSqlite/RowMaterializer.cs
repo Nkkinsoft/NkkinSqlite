@@ -69,6 +69,8 @@ internal sealed class RowMaterializer
     /// <summary>Gets whether this materializer needs the raw statement pointer.</summary>
     internal bool UsesPointer => _compiled != null;
 
+    internal Func<IntPtr, sqlite3_stmt, SQLiteConnection, object>? Compiled => _compiled;
+
     /// <summary>Creates an object from the current row.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal object Read(PreparedStatement statement, SQLiteConnection connection)

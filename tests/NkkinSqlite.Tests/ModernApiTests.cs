@@ -353,5 +353,63 @@ public class ModernApiTests
         Assert.That(loaded.Token, Is.EqualTo(g));
         Assert.That(loaded.OptionalToken, Is.Null);
         Assert.That(loaded.Note, Is.EqualTo(string.Empty));
+        Assert.That(db.ExecuteScalar<Guid>("SELECT Token FROM GuidHolder WHERE Id = ?", 1), Is.EqualTo(g));
+        Assert.That(db.ExecuteScalar<DateTime>("SELECT Born FROM Person WHERE Id = ?", 1), Is.EqualTo(new DateTime(2000, 1, 2)));
+    }
+
+    [Test]
+    public async Task AsyncUnboxedOverloads_AndPreparedDirectBind_Work()
+    {
+        using var db = Open();
+        db.InsertAll(People(10));
+        var adb = new SQLiteAsyncConnection(db);
+
+        Assert.That(await adb.ExecuteScalarAsync<string>("SELECT Name FROM Person WHERE Id = ?", 3), Is.EqualTo("p3"));
+        Assert.That(await adb.ExecuteScalarAsync<int>("SELECT Age FROM Person WHERE Id = ?", 4L), Is.EqualTo(4));
+        Assert.That(await adb.ExecuteAsync("UPDATE Person SET Age = Age + 5 WHERE Id = ?", 3), Is.EqualTo(1));
+        Assert.That((await adb.GetAsync<Person>(3)).Age, Is.EqualTo(8));
+        Assert.That((await adb.GetAsync<Person>(4L)).Age, Is.EqualTo(4));
+        Assert.That(await adb.FindAsync<Person>(999), Is.Null);
+        Assert.That((await adb.FindAsync<Person>(5L))?.Name, Is.EqualTo("p5"));
+
+        using var pq = db.Prepare("UPDATE Person SET Age = ?, Score = ?, Name = ? WHERE Id = ?");
+        Assert.That(pq.Bind(1, 42).Bind(2, 9.5).Bind(3, "updated").Bind(4, 5L).Execute(), Is.EqualTo(1));
+        Assert.That(pq.Bind(1, 43).Bind(2, (string?)null).Bind(3, "p6").Bind(4, 6).Execute(), Is.EqualTo(1));
+
+        using var pqs = db.Prepare("SELECT Age FROM Person WHERE Id = ?");
+        Assert.That(pqs.Bind(1, 5).ExecuteScalar<int>(), Is.EqualTo(42));
+        Assert.That(pqs.Bind(1, 6L).ExecuteScalar<int>(), Is.EqualTo(43));
+    }
+
+    [Test]
+    public void SmallContainsInList_SwitchesSizesAndJsonFallbackCleanly()
+    {
+        using var db = Open();
+        db.InsertAll(People(15));
+
+        int[] RunAtSameSite(int[] ids) =>
+            [.. db.Table<Person>().Where(x => ids.Contains(x.Id)).OrderBy(x => x.Id).ToList().Select(x => x.Id)];
+
+        Assert.That(RunAtSameSite([]), Is.Empty);
+        Assert.That(RunAtSameSite([4]), Is.EqualTo(new[] { 4 }));
+        Assert.That(RunAtSameSite([2, 7, 11]), Is.EqualTo(new[] { 2, 7, 11 }));
+        Assert.That(RunAtSameSite([1, 2, 3, 4, 5, 6, 7, 8]), Is.EqualTo(new[] { 1, 2, 3, 4, 5, 6, 7, 8 }));
+        Assert.That(RunAtSameSite([1, 3, 5, 7, 9, 11, 13, 14, 15]), Is.EqualTo(new[] { 1, 3, 5, 7, 9, 11, 13, 14, 15 }));
+        Assert.That(RunAtSameSite([10, 12]), Is.EqualTo(new[] { 10, 12 }));
+
+        // Negation with empty and small lists
+        var emptyIds = Array.Empty<int>();
+        Assert.That(db.Table<Person>().Where(x => !emptyIds.Contains(x.Id)).Count(), Is.EqualTo(15));
+        int[] few = [1, 2, 3];
+        Assert.That(db.Table<Person>().Where(x => !few.Contains(x.Id)).Count(), Is.EqualTo(12));
+        // Combined with other parameters before and after
+        Assert.That(db.Table<Person>().Where(x => x.Age >= 5 && few.Contains(x.Id) || x.Id == 14).OrderBy(x => x.Id).ToList().Select(x => x.Id), Is.EqualTo(new[] { 14 }));
+
+        // Heterogeneous/chunked IList bulk update & insert
+        var items = People(120);
+        Assert.That(db.InsertAll(items), Is.EqualTo(120));
+        foreach (var item in items) item.Age += 100;
+        Assert.That(db.UpdateAll(items), Is.EqualTo(120));
+        Assert.That(db.Get<Person>(items[119].Id).Age, Is.EqualTo(220));
     }
 }

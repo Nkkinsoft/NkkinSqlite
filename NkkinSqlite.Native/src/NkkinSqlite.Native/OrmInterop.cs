@@ -58,6 +58,7 @@ internal static unsafe class OrmInterop
     public const int SQLITE_NULL = 5;
 
     private static readonly IntPtr Transient = new(-1);
+    private static byte s_emptyUtf8Byte;
 
     public static int sqlite3_libversion_number() => NativeMethods.sqlite3_libversion_number();
 
@@ -116,25 +117,41 @@ internal static unsafe class OrmInterop
         return result;
     }
 
+    [SkipLocalsInit]
     public static int sqlite3_bind_text(StatementHandle stmt, int index, string text)
     {
         using var lease = new HandleLease(stmt);
-        var length = Encoding.UTF8.GetByteCount(text);
-        Span<byte> buffer = length < 512 ? stackalloc byte[length + 1] : new byte[length + 1];
-        Encoding.UTF8.GetBytes(text, buffer);
-        // Even an empty string must have a non-null address.
-        fixed (byte* pointer = buffer)
-            return NativeMethods.sqlite3_bind_text(lease.Pointer, index, pointer, length, Transient);
+        if (text.Length == 0)
+        {
+            fixed (byte* emptyPtr = &s_emptyUtf8Byte)
+                return NativeMethods.sqlite3_bind_text(lease.Pointer, index, emptyPtr, 0, IntPtr.Zero);
+        }
+
+        var max = Encoding.UTF8.GetMaxByteCount(text.Length);
+        byte[]? rented = null;
+        Span<byte> buffer = max <= 512 ? stackalloc byte[512] : (rented = System.Buffers.ArrayPool<byte>.Shared.Rent(max));
+        try
+        {
+            var length = Encoding.UTF8.GetBytes(text, buffer);
+            fixed (byte* pointer = buffer)
+                return NativeMethods.sqlite3_bind_text(lease.Pointer, index, pointer, length, Transient);
+        }
+        finally
+        {
+            if (rented != null)
+                System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 
     public static int sqlite3_bind_blob(StatementHandle stmt, int index, ReadOnlySpan<byte> value)
     {
         using var lease = new HandleLease(stmt);
-        byte empty = 0;
+        fixed (byte* emptyPtr = &s_emptyUtf8Byte)
         fixed (byte* pointer = value)
-            return NativeMethods.sqlite3_bind_blob(lease.Pointer, index, value.IsEmpty ? &empty : pointer, value.Length, Transient);
+            return NativeMethods.sqlite3_bind_blob(lease.Pointer, index, value.IsEmpty ? emptyPtr : pointer, value.Length, Transient);
     }
 
+    [SkipLocalsInit]
     public static int sqlite3_bind_parameter_index(StatementHandle stmt, string name)
     {
         using var lease = new HandleLease(stmt);

@@ -441,6 +441,45 @@ public sealed partial class SQLiteAsyncConnection : IDisposable, IAsyncDisposabl
         return _connection.CreateCommand(commandText, parameters);
     }
 
+    /// <summary>Executes a non-query command with a single 32-bit integer argument without boxing.</summary>
+    public ValueTask<int> ExecuteAsync(string query, int arg, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(query, (long)arg, cancellationToken);
+
+    /// <summary>Executes a non-query command with a single 64-bit integer argument without boxing.</summary>
+    public ValueTask<int> ExecuteAsync(string query, long arg, CancellationToken cancellationToken = default)
+    {
+        if (TryEnterFast(cancellationToken))
+        {
+            try
+            {
+                return new ValueTask<int>(_connection.Execute(query, arg));
+            }
+            catch (Exception ex)
+            {
+                return Fault<int>(ex);
+            }
+            finally
+            {
+                _asyncLock.Release();
+            }
+        }
+
+        return ExecuteAsyncSlow(query, arg, cancellationToken);
+    }
+
+    private async ValueTask<int> ExecuteAsyncSlow(string query, long arg, CancellationToken cancellationToken)
+    {
+        await _asyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return _connection.Execute(query, arg);
+        }
+        finally
+        {
+            _asyncLock.Release();
+        }
+    }
+
     /// <summary>
     /// Executes a non-query command asynchronously.
     /// </summary>
@@ -479,6 +518,48 @@ public sealed partial class SQLiteAsyncConnection : IDisposable, IAsyncDisposabl
         try
         {
             return _connection.Execute(query, args);
+        }
+        finally
+        {
+            _asyncLock.Release();
+        }
+    }
+
+    /// <summary>Executes a scalar query with a single 32-bit integer argument without boxing.</summary>
+    public ValueTask<T> ExecuteScalarAsync<T>(string query, int arg, CancellationToken cancellationToken = default) =>
+        ExecuteScalarAsync<T>(query, (long)arg, cancellationToken);
+
+    /// <summary>Executes a scalar query with a single 64-bit integer argument without boxing.</summary>
+    public ValueTask<T> ExecuteScalarAsync<T>(string query, long arg, CancellationToken cancellationToken = default)
+    {
+        if (_readPool != null && TryRead(static (c, s) => c.ExecuteScalar<T>(s.Item1, s.Item2), ValueTuple.Create(query, arg), cancellationToken, out var pooled))
+            return pooled;
+
+        if (TryEnterFast(cancellationToken))
+        {
+            try
+            {
+                return new ValueTask<T>(_connection.ExecuteScalar<T>(query, arg));
+            }
+            catch (Exception ex)
+            {
+                return Fault<T>(ex);
+            }
+            finally
+            {
+                _asyncLock.Release();
+            }
+        }
+
+        return ExecuteScalarAsyncSlow<T>(query, arg, cancellationToken);
+    }
+
+    private async ValueTask<T> ExecuteScalarAsyncSlow<T>(string query, long arg, CancellationToken cancellationToken)
+    {
+        await _asyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return _connection.ExecuteScalar<T>(query, arg);
         }
         finally
         {
@@ -1275,6 +1356,28 @@ public sealed partial class SQLiteAsyncConnection : IDisposable, IAsyncDisposabl
         }
     }
 
+    /// <summary>Gets an object by integer primary key asynchronously without boxing (throws if not found).</summary>
+    public ValueTask<T> GetAsync<T>(int pk, CancellationToken cancellationToken = default) where T : new() =>
+        GetAsync<T>((long)pk, cancellationToken);
+
+    /// <summary>Gets an object by 64-bit integer primary key asynchronously without boxing (throws if not found).</summary>
+    public ValueTask<T> GetAsync<T>(long pk, CancellationToken cancellationToken = default) where T : new()
+    {
+        var find = FindAsync<T>(pk, cancellationToken);
+        if (find.IsCompletedSuccessfully)
+        {
+            var found = find.Result;
+            return found != null ? new ValueTask<T>(found) : ValueTask.FromException<T>(NotFound(pk));
+        }
+        return Awaited(find, pk);
+
+        static async ValueTask<T> Awaited(ValueTask<T?> pending, long pk) =>
+            await pending.ConfigureAwait(false) ?? throw NotFound(pk);
+
+        static InvalidOperationException NotFound(long pk) =>
+            new($"Entity of type {typeof(T).Name} with primary key {pk} not found");
+    }
+
     /// <summary>
     /// Gets an object by primary key asynchronously (throws if not found).
     /// </summary>
@@ -1339,6 +1442,48 @@ public sealed partial class SQLiteAsyncConnection : IDisposable, IAsyncDisposabl
         try
         {
             return _connection.Table<T>().Where(predicate).First();
+        }
+        finally
+        {
+            _asyncLock.Release();
+        }
+    }
+
+    /// <summary>Finds an object by integer primary key asynchronously without boxing (returns null if not found).</summary>
+    public ValueTask<T?> FindAsync<T>(int pk, CancellationToken cancellationToken = default) where T : new() =>
+        FindAsync<T>((long)pk, cancellationToken);
+
+    /// <summary>Finds an object by 64-bit integer primary key asynchronously without boxing (returns null if not found).</summary>
+    public ValueTask<T?> FindAsync<T>(long pk, CancellationToken cancellationToken = default) where T : new()
+    {
+        if (_readPool != null && TryRead(static (c, pkVal) => c.Find<T>(pkVal), pk, cancellationToken, out var pooled))
+            return pooled;
+
+        if (TryEnterFast(cancellationToken))
+        {
+            try
+            {
+                return new ValueTask<T?>(_connection.Find<T>(pk));
+            }
+            catch (Exception ex)
+            {
+                return Fault<T?>(ex);
+            }
+            finally
+            {
+                _asyncLock.Release();
+            }
+        }
+
+        return FindAsyncSlow<T>(pk, cancellationToken);
+    }
+
+    private async ValueTask<T?> FindAsyncSlow<T>(long pk, CancellationToken cancellationToken) where T : new()
+    {
+        await _asyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return _connection.Find<T>(pk);
         }
         finally
         {

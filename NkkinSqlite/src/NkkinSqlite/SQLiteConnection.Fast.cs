@@ -538,6 +538,7 @@ public sealed partial class SQLiteConnection
     }
 
     /// <summary>Reads column <paramref name="index"/> as <typeparamref name="T"/> without boxing common types.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal T ReadScalar<T>(PreparedStatement statement, int index)
     {
         var p = statement.Ptr;
@@ -569,6 +570,28 @@ public sealed partial class SQLiteConnection
             }
             if (typeof(T) == typeof(string))
                 return (T)(object)NativeFast.ReadText(p, index)!;
+            if (typeof(T) == typeof(Guid))
+                return (T)(object)NativeFast.ReadGuid(p, index);
+            if (typeof(T) == typeof(DateTime) && StoreDateTimeAsTicks)
+            {
+                var ticks = NativeFast.sqlite3_column_int64(p, index);
+                if (ticks == 0 && NativeFast.sqlite3_column_type(p, index) == RawApi.SQLITE_NULL) return default!;
+                return (T)(object)new DateTime(ticks);
+            }
+            if (typeof(T) == typeof(DateTimeOffset))
+            {
+                var ticks = NativeFast.sqlite3_column_int64(p, index);
+                if (ticks == 0 && NativeFast.sqlite3_column_type(p, index) == RawApi.SQLITE_NULL) return default!;
+                return (T)(object)new DateTimeOffset(ticks, TimeSpan.Zero);
+            }
+            if (typeof(T) == typeof(TimeSpan) && StoreTimeSpanAsTicks)
+            {
+                var ticks = NativeFast.sqlite3_column_int64(p, index);
+                if (ticks == 0 && NativeFast.sqlite3_column_type(p, index) == RawApi.SQLITE_NULL) return default!;
+                return (T)(object)new TimeSpan(ticks);
+            }
+            if (typeof(T) == typeof(byte[]))
+                return NativeFast.sqlite3_column_type(p, index) == RawApi.SQLITE_NULL ? default! : (T)(object)NativeFast.ReadBlob(p, index);
         }
 
         var colType = RawApi.sqlite3_column_type(statement.Handle, index);
@@ -666,11 +689,22 @@ public sealed partial class SQLiteConnection
             if (result != RawApi.SQLITE_ROW)
                 throw CreateStepException(result);
 
+            var ptr = statement.Ptr;
             var list = new List<T>(16);
             var materializer = RowMaterializer.Get(mapping, statement, this);
-            list.Add((T)materializer.Read(statement, this));
-            while ((result = Step(statement)) == RawApi.SQLITE_ROW)
+            if (materializer.Compiled is { } compiled && ptr != IntPtr.Zero)
+            {
+                var handle = statement.Handle;
+                list.Add((T)compiled(ptr, handle, this));
+                while ((result = NativeFast.sqlite3_step(ptr)) == RawApi.SQLITE_ROW)
+                    list.Add((T)compiled(ptr, handle, this));
+            }
+            else
+            {
                 list.Add((T)materializer.Read(statement, this));
+                while ((result = Step(statement)) == RawApi.SQLITE_ROW)
+                    list.Add((T)materializer.Read(statement, this));
+            }
             if (result != RawApi.SQLITE_DONE)
                 throw CreateStepException(result);
             return list;

@@ -106,7 +106,8 @@ internal static class QueryTranslator
             }
         }
 
-        return new QueryTemplate(mapping, sb.ToString(), [.. state.Slots], state.Reusable, kind == QueryKind.Select);
+        return new QueryTemplate(mapping, sb.ToString(), [.. state.Slots], state.Reusable, kind == QueryKind.Select,
+            state.JsonInSlot, state.JsonInStart, state.JsonInLength);
     }
 
     private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
@@ -128,6 +129,10 @@ internal static class QueryTranslator
     {
         public readonly List<QuerySlot> Slots = [];
         public bool Reusable = true;
+        public int JsonInSlot = -1;
+        public int JsonInStart;
+        public int JsonInLength;
+        public int JsonInCount;
     }
 
     private readonly struct Translator(
@@ -437,10 +442,25 @@ internal static class QueryTranslator
             Translate(item);
             if (QueryValues.IsJsonListElement(elementType))
             {
-                // One parameter whatever the list length: the SQL (and prepared statement) is shared by all lists.
+                // Keep json_each(?) in the canonical template SQL, and record its span so small ICollection values
+                // (0..8 items) can execute with a cached IN (?, ...) statement without JSON serialization overhead.
+                var slotIndex = state.Slots.Count;
+                var inStart = sb.Length;
                 sb.Append(" in (select value from json_each(");
                 AddSlot(source, enumType, SlotTransform.JsonList);
                 sb.Append(")))");
+                var inLength = (sb.Length - 1) - inStart;
+                if (state.JsonInCount == 0)
+                {
+                    state.JsonInSlot = slotIndex;
+                    state.JsonInStart = inStart;
+                    state.JsonInLength = inLength;
+                }
+                else
+                {
+                    state.JsonInSlot = -1;
+                }
+                state.JsonInCount++;
                 return;
             }
 

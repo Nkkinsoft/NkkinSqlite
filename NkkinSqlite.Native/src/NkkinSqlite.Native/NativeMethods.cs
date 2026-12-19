@@ -218,18 +218,22 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(DllName, EntryPoint = "sqlite3_result_int")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    [SuppressGCTransition]
     public static partial void sqlite3_result_int(IntPtr ctx, int val);
 
     [LibraryImport(DllName, EntryPoint = "sqlite3_result_int64")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    [SuppressGCTransition]
     public static partial void sqlite3_result_int64(IntPtr ctx, long val);
 
     [LibraryImport(DllName, EntryPoint = "sqlite3_result_double")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    [SuppressGCTransition]
     public static partial void sqlite3_result_double(IntPtr ctx, double val);
 
     [LibraryImport(DllName, EntryPoint = "sqlite3_result_null")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    [SuppressGCTransition]
     public static partial void sqlite3_result_null(IntPtr ctx);
 
     [LibraryImport(DllName, EntryPoint = "sqlite3_result_text")]
@@ -266,14 +270,17 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(DllName, EntryPoint = "sqlite3_value_int")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    [SuppressGCTransition]
     public static partial int sqlite3_value_int(IntPtr p);
 
     [LibraryImport(DllName, EntryPoint = "sqlite3_value_int64")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    [SuppressGCTransition]
     public static partial long sqlite3_value_int64(IntPtr p);
 
     [LibraryImport(DllName, EntryPoint = "sqlite3_value_double")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    [SuppressGCTransition]
     public static partial double sqlite3_value_double(IntPtr p);
 
     [LibraryImport(DllName, EntryPoint = "sqlite3_value_text")]
