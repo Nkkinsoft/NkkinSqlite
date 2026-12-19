@@ -29,8 +29,8 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="$(MSBuildThisFileDirectory)../PACKAGE-README.md" Pack="true" PackagePath="/" />
-    <None Include="$(MSBuildThisFileDirectory)../SQLitePCL.raw/LICENSE.TXT" Pack="true" PackagePath="/" />
-    <None Include="$(MSBuildThisFileDirectory)../SQLitePCL.raw/NOTICE.TXT" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)../SQLitePCL.raw/LICENSE.TXT" Condition="Exists('$(MSBuildThisFileDirectory)../SQLitePCL.raw/LICENSE.TXT')" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)../SQLitePCL.raw/NOTICE.TXT" Condition="Exists('$(MSBuildThisFileDirectory)../SQLitePCL.raw/NOTICE.TXT')" Pack="true" PackagePath="/" />
     <None Include="$(MSBuildThisFileDirectory)../icons/nkkinsoft-sqlite-raw.png" Pack="true" PackagePath="icon.png" Visible="false" />
   </ItemGroup>
 </Project>
