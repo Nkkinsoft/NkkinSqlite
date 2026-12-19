@@ -3,6 +3,15 @@
 All notable changes to NkkinSoft.Sqlite (ORM), NkkinSoft.Sqlite.Async, NkkinSoft.Sqlite.SourceGenerators and
 NkkinSoft.Sqlite.Raw (native interop fork). Measurements and methodology: `PERFORMANCE-AUDIT.md`.
 
+## NkkinSoft.Sqlite 2.0.0 / NkkinSoft.Sqlite.Raw 1.3.0
+
+### Highlights
+- **Promoted to stable `2.0.0`** (`NkkinSoft.Sqlite`, `NkkinSoft.Sqlite.Async`, `NkkinSoft.Sqlite.RawProvider`, `NkkinSoft.Sqlite.SourceGenerators`) and **`1.3.0`** (`NkkinSoft.Sqlite.Raw`).
+- **Native interop (`NkkinSoft.Sqlite.Raw`):** `[SkipLocalsInit]` on `sqlite3_prepare_v2`, `sqlite3_prepare_v3`, `sqlite3_bind_text` (`ArrayPool` rent for large strings, static empty-byte fast path), and `sqlite3_bind_parameter_index`; `[SuppressGCTransition]` on trivial UDF accessors and `sqlite3_column_bytes_cached`; explicit C# 15 / .NET 11 targets.
+- **ORM, Async & Prepared Queries:** lock-free `SQLitePreparedQuery` with direct typed `Bind(int, int/long/double/string?)` and parameterless `Execute()`/`ExecuteScalar<T>()`; unboxed `int`/`long` async overloads on `SQLiteAsyncConnection` (`0 B` on async point reads); hoisted compiled row materializer loop; single-entry lock-free default mapping cache; `IList` reusable-statement bulk batching (`0 B` on `InsertAll`).
+- **LINQ & Source Generators:** cached `IN (?, …)` parameter lists for small `Contains` collections (`0–8` items) with `[ThreadStatic]` scratch argument buffers on synchronous queries; reflection-free NativeAOT `BindInsert`, `BindUpdate`, and `TrySetAutoIncPk` in `TableMappingGenerator`.
+- **Comparison Benchmarks:** added head-to-head `sqlite-net-pcl` (`1.11.285`) coverage alongside `Microsoft.Data.Sqlite` and raw `SQLitePCLRaw`.
+
 ## NkkinSoft.Sqlite 2.0.0-preview.5
 
 ### Dependencies

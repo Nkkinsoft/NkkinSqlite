@@ -65,8 +65,23 @@ internal sealed class InsertPlan
     private static InsertPlan? Get(TableMapping mapping, int kind, SQLiteConnection connection,
         Func<TableMapping, int, System.Collections.Immutable.ImmutableArray<TableMapping.Column>> columns)
     {
-        if (!RuntimeFeature.IsDynamicCodeCompiled || !NativeFast.IsAvailable)
+        if (!NativeFast.IsAvailable)
             return null;
+        if (!RuntimeFeature.IsDynamicCodeCompiled)
+        {
+            if (mapping.Generated is not { SupportsGeneratedBind: true } gen)
+                return null;
+            Action<object, PreparedStatement, SQLiteConnection, int> bind = kind switch
+            {
+                0 => (o, s, c, baseIdx) => gen.BindInsert(o, new SQLiteBindTarget(s, c), baseIdx, replacing: false),
+                1 => (o, s, c, baseIdx) => gen.BindInsert(o, new SQLiteBindTarget(s, c), baseIdx, replacing: true),
+                _ => (o, s, c, baseIdx) => gen.BindUpdate(o, new SQLiteBindTarget(s, c), baseIdx),
+            };
+            Action<object, long>? setId = gen.AutoPk is { IsAutoInc: true }
+                ? (o, id) => gen.TrySetAutoIncPk(o, id)
+                : null;
+            return new InsertPlan(bind, setId);
+        }
         var key = new Key(mapping, kind, connection.StoreDateTimeAsTicks, connection.StoreTimeSpanAsTicks, connection.DateTimeStringFormat);
         if (s_cache.TryGetValue(key, out var plan))
             return plan;

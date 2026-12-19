@@ -148,8 +148,40 @@ internal sealed class QueryTemplate
         return sql;
     }
 
+    [ThreadStatic]
+    private static object?[][]? t_scratch;
+    [ThreadStatic]
+    private static int t_busyMask;
+
+    private static object?[] RentScratch(int length)
+    {
+        if ((uint)length is >= 1 and <= 8)
+        {
+            var bit = 1 << length;
+            if ((t_busyMask & bit) == 0)
+            {
+                t_busyMask |= bit;
+                var pool = t_scratch ??= new object?[9][];
+                return pool[length] ??= new object?[length];
+            }
+        }
+        return new object?[length];
+    }
+
+    internal static void ReturnScratch(object?[]? args)
+    {
+        if (args == null)
+            return;
+        var length = args.Length;
+        if ((uint)length is >= 1 and <= 8 && t_scratch is { } pool && ReferenceEquals(pool[length], args))
+        {
+            Array.Clear(args);
+            t_busyMask &= ~(1 << length);
+        }
+    }
+
     /// <summary>Evaluates every slot against the Where lambdas of a query with the same shape.</summary>
-    public object?[] EvaluateArgs(List<LambdaExpression> wheres, SQLiteConnection connection)
+    public object?[] EvaluateArgs(List<LambdaExpression> wheres, SQLiteConnection connection, bool allowScratch = false)
     {
         if (Slots.Length == 0)
             return [];
@@ -173,8 +205,8 @@ internal sealed class QueryTemplate
             return [.. list];
         }
 
-        var args = new object?[Slots.Length];
-        for (var i = 0; i < args.Length; i++)
+        var args = allowScratch ? RentScratch(Slots.Length) : new object?[Slots.Length];
+        for (var i = 0; i < Slots.Length; i++)
         {
             var slot = Slots[i];
             var node = ExpressionPath.Navigate(wheres[slot.Where].Body, slot.Path);
@@ -187,17 +219,17 @@ internal sealed class QueryTemplate
     /// Evaluates SQL and arguments for query execution, rewriting a single small <c>Contains</c> collection (0–8
     /// elements) to a cached <c>IN (?, …)</c> parameter list to avoid JSON serialization and <c>json_each</c>.
     /// </summary>
-    public (string Sql, object?[] Args) BuildExecution(List<LambdaExpression> wheres, SQLiteConnection connection, int? limit, int? offset)
+    public (string Sql, object?[] Args) BuildExecution(List<LambdaExpression> wheres, SQLiteConnection connection, int? limit, int? offset, bool allowScratch = false)
     {
         if (_inSlotIndex < 0)
-            return (GetSql(limit, offset), EvaluateArgs(wheres, connection));
+            return (GetSql(limit, offset), EvaluateArgs(wheres, connection, allowScratch));
 
         var inSlot = Slots[_inSlotIndex];
         var rawValue = ExpressionEvaluator.Evaluate(ExpressionPath.Navigate(wheres[inSlot.Where].Body, inSlot.Path));
         if (rawValue is not ICollection collection || collection.Count > MaxDirectInCount)
         {
             var sql = GetSql(limit, offset);
-            var fallbackArgs = new object?[Slots.Length];
+            var fallbackArgs = allowScratch ? RentScratch(Slots.Length) : new object?[Slots.Length];
             for (var i = 0; i < Slots.Length; i++)
             {
                 if (i == _inSlotIndex)
@@ -221,7 +253,7 @@ internal sealed class QueryTemplate
         if (totalArgs == 0)
             return (execSql, []);
 
-        var args = new object?[totalArgs];
+        var args = allowScratch ? RentScratch(totalArgs) : new object?[totalArgs];
         for (var i = 0; i < _inSlotIndex; i++)
         {
             var slot = Slots[i];

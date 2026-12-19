@@ -115,15 +115,17 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
     /// <summary>Counts matching rows (ignores ordering, Take and Skip).</summary>
     public int Count()
     {
-        var (sql, args) = BuildForExecution(QueryKind.Count, null);
-        return _connection.ExecuteScalar<int>(sql, (ReadOnlySpan<object?>)args);
+        var (sql, args) = BuildForExecution(QueryKind.Count, null, allowScratch: true);
+        try { return _connection.ExecuteScalar<int>(sql, (ReadOnlySpan<object?>)args); }
+        finally { QueryTemplate.ReturnScratch(args); }
     }
 
     /// <summary>Returns whether any row matches (stops at the first match).</summary>
     public bool Any()
     {
-        var (sql, args) = BuildForExecution(QueryKind.Exists, null);
-        return _connection.ExecuteScalar<int>(sql, (ReadOnlySpan<object?>)args) != 0;
+        var (sql, args) = BuildForExecution(QueryKind.Exists, null, allowScratch: true);
+        try { return _connection.ExecuteScalar<int>(sql, (ReadOnlySpan<object?>)args) != 0; }
+        finally { QueryTemplate.ReturnScratch(args); }
     }
 
     /// <summary>Adds <paramref name="predicate"/> and returns whether any row matches.</summary>
@@ -133,8 +135,9 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
     /// <returns>The number of rows deleted.</returns>
     public int Delete()
     {
-        var (sql, args) = BuildForExecution(QueryKind.Delete, null);
-        return _connection.Execute(sql, (ReadOnlySpan<object?>)args);
+        var (sql, args) = BuildForExecution(QueryKind.Delete, null, allowScratch: true);
+        try { return _connection.Execute(sql, (ReadOnlySpan<object?>)args); }
+        finally { QueryTemplate.ReturnScratch(args); }
     }
 
     /// <summary>Adds <paramref name="predicate"/> and deletes every matching row.</summary>
@@ -197,8 +200,9 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
     {
         if (_customSql != null)
             return _connection.Query<T>(_customSql, _customArgs ?? []);
-        var (sql, args) = BuildForExecution(QueryKind.Select, limitOverride);
-        return _connection.QueryCore<T>(_mapping, sql, args, null);
+        var (sql, args) = BuildForExecution(QueryKind.Select, limitOverride, allowScratch: true);
+        try { return _connection.QueryCore<T>(_mapping, sql, args, null); }
+        finally { QueryTemplate.ReturnScratch(args); }
     }
 
     private bool TryFirst(out T value)
@@ -209,8 +213,9 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
             value = list.Count > 0 ? list[0] : default!;
             return list.Count > 0;
         }
-        var (sql, args) = BuildForExecution(QueryKind.Select, 1);
-        return _connection.TryQueryFirstCore(_mapping, sql, args, out value);
+        var (sql, args) = BuildForExecution(QueryKind.Select, 1, allowScratch: true);
+        try { return _connection.TryQueryFirstCore(_mapping, sql, args, out value); }
+        finally { QueryTemplate.ReturnScratch(args); }
     }
 
     // ------------------------------------------------------------------ SQL generation
@@ -233,11 +238,11 @@ public sealed partial class TableQuery<T> : IEnumerable<T> where T : new()
         return (sql, template.EvaluateArgs(_whereExpressions, _connection));
     }
 
-    private (string Sql, object?[] Args) BuildForExecution(QueryKind kind, int? limitOverride)
+    private (string Sql, object?[] Args) BuildForExecution(QueryKind kind, int? limitOverride, bool allowScratch = false)
     {
         var template = GetTemplate(kind);
         var limit = ResolveLimit(limitOverride);
-        return template.BuildExecution(_whereExpressions, _connection, kind == QueryKind.Select ? limit : null, kind == QueryKind.Select ? _offset : null);
+        return template.BuildExecution(_whereExpressions, _connection, kind == QueryKind.Select ? limit : null, kind == QueryKind.Select ? _offset : null, allowScratch);
     }
 
     private int? ResolveLimit(int? limitOverride) => (_limit, limitOverride) switch

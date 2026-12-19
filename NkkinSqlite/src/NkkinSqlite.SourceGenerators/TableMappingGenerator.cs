@@ -357,12 +357,51 @@ public sealed class TableMappingGenerator : IIncrementalGenerator
         // SetAutoIncPK
         if (hasAutoIncPK && autoPkColumn != null)
         {
-            sb.AppendLine($@"    public void SetAutoIncPK({entity.FullTypeName} obj, long id) => obj.{autoPkColumn.PropertyName} = ({autoPkColumn.ClrTypeName})id;");
+            sb.AppendLine($@"    public void SetAutoIncPK({entity.FullTypeName} obj, long id) => obj.@{autoPkColumn.PropertyName} = checked(({autoPkColumn.ClrTypeName})id);");
         }
         else
         {
             sb.AppendLine($"    public void SetAutoIncPK({entity.FullTypeName} obj, long id) {{ }}");
         }
+
+        // Reflection-free NativeAOT insert/update binders (shared by InsertPlan when dynamic code is unavailable)
+        sb.AppendLine("    bool ISQLiteGeneratedMapping.SupportsGeneratedBind => true;");
+        sb.AppendLine("    bool ISQLiteGeneratedMapping.TrySetAutoIncPk(object instance, long id)");
+        sb.AppendLine("    {");
+        if (hasAutoIncPK && autoPkColumn != null)
+        {
+            sb.AppendLine($"        (({entity.FullTypeName})instance).@{autoPkColumn.PropertyName} = checked(({autoPkColumn.ClrTypeName})id);");
+            sb.AppendLine("        return true;");
+        }
+        else
+        {
+            sb.AppendLine("        return false;");
+        }
+        sb.AppendLine("    }");
+        sb.AppendLine("    void ISQLiteGeneratedMapping.BindInsert(object instance, SQLiteBindTarget target, int baseIndex, bool replacing)");
+        sb.AppendLine("    {");
+        sb.AppendLine($"        var obj = ({entity.FullTypeName})instance;");
+        sb.AppendLine("        if (replacing)");
+        sb.AppendLine("        {");
+        for (int i = 0; i < insertOrReplaceColumns.Length; i++)
+            sb.AppendLine($"            {GenerateBindStatement(insertOrReplaceColumns[i], i + 1)}");
+        sb.AppendLine("            return;");
+        sb.AppendLine("        }");
+        for (int i = 0; i < insertColumns.Length; i++)
+            sb.AppendLine($"        {GenerateBindStatement(insertColumns[i], i + 1)}");
+        sb.AppendLine("    }");
+
+        ColumnInfo[] updateColumns = pkColumn != null
+            ? columns.Where(c => c != pkColumn).Concat([pkColumn]).ToArray()
+            : [];
+        if (updateColumns.Length == 1 && pkColumn != null && columns.Length > 0)
+            updateColumns = [.. columns, pkColumn];
+        sb.AppendLine("    void ISQLiteGeneratedMapping.BindUpdate(object instance, SQLiteBindTarget target, int baseIndex)");
+        sb.AppendLine("    {");
+        sb.AppendLine($"        var obj = ({entity.FullTypeName})instance;");
+        for (int i = 0; i < updateColumns.Length; i++)
+            sb.AppendLine($"        {GenerateBindStatement(updateColumns[i], i + 1)}");
+        sb.AppendLine("    }");
 
         // Positional statement helpers of ISQLiteTableMapping<T>. The runtime never calls them (it reads through
         // ISQLiteGeneratedMapping.ReadColumn, which maps by column name); the previous generated bodies did not
@@ -641,7 +680,8 @@ public sealed class TableMappingGenerator : IIncrementalGenerator
             IsNullable = isNullable,
             MaxStringLength = maxLength,
             StoreAsText = storeAsText,
-            UnderlyingType = underlyingType
+            UnderlyingType = underlyingType,
+            IsNullableValueType = !SymbolEqualityComparer.Default.Equals(memberType, underlyingType)
         };
     }
 
@@ -680,6 +720,46 @@ public sealed class TableMappingGenerator : IIncrementalGenerator
             _ when type.TypeKind == TypeKind.Enum => type.ToDisplayString(),
             _ => type.ToDisplayString()
         };
+    }
+
+    /// <summary>Typed bind into <c>SQLiteBindTarget</c> (no boxing for primitives, strings and dates).</summary>
+    private static string GenerateBindStatement(ColumnInfo col, int slot)
+    {
+        var idx = $"baseIndex + {slot}";
+        var access = $"obj.@{col.PropertyName}";
+        var u = col.UnderlyingType;
+        string? directCall(string valExpr) => u.SpecialType switch
+        {
+            SpecialType.System_Int32 or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16
+                => $"target.BindInt({idx}, (int){valExpr});",
+            SpecialType.System_Boolean
+                => $"target.BindInt({idx}, {valExpr} ? 1 : 0);",
+            SpecialType.System_Int64 or SpecialType.System_UInt32
+                => $"target.BindInt64({idx}, (long){valExpr});",
+            SpecialType.System_UInt64
+                => $"target.BindInt64({idx}, unchecked((long){valExpr}));",
+            SpecialType.System_Double or SpecialType.System_Single or SpecialType.System_Decimal
+                => $"target.BindDouble({idx}, (double){valExpr});",
+            SpecialType.System_String
+                => $"target.BindString({idx}, {valExpr});",
+            SpecialType.System_DateTime
+                => $"target.BindDateTime({idx}, {valExpr});",
+            _ when u.ToDisplayString() == "System.TimeSpan"
+                => $"target.BindTimeSpan({idx}, {valExpr});",
+            _ when u.ToDisplayString() == "System.DateTimeOffset"
+                => $"target.BindInt64({idx}, {valExpr}.UtcTicks);",
+            _ => null,
+        };
+
+        if (col.IsNullableValueType)
+        {
+            var vName = $"v_{slot}";
+            var body = directCall(vName);
+            return body != null
+                ? $"if ({access} is {{ }} {vName}) {{ {body} }} else target.BindNull({idx});"
+                : $"target.BindValue({idx}, {access});";
+        }
+        return directCall(access) ?? $"target.BindValue({idx}, {access});";
     }
 
     /// <summary>Typed read from <c>SQLiteRow</c> (no boxing for primitives, strings, blobs and dates).</summary>
@@ -770,6 +850,7 @@ public sealed class TableMappingGenerator : IIncrementalGenerator
         public required int? MaxStringLength { get; init; }
         public required bool StoreAsText { get; init; }
         public required ITypeSymbol UnderlyingType { get; init; }
+        public required bool IsNullableValueType { get; init; }
     }
 
     private sealed class IndexInfo

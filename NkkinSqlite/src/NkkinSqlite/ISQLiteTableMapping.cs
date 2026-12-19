@@ -197,6 +197,88 @@ public interface ISQLiteGeneratedMapping
         }
         return obj;
     }
+
+    /// <summary>Gets whether this mapping provides source-generated NativeAOT insert/update binders.</summary>
+    bool SupportsGeneratedBind => false;
+
+    /// <summary>Binds columns of <paramref name="instance"/> directly without boxing or reflection.</summary>
+    void BindInsert(object instance, SQLiteBindTarget target, int baseIndex, bool replacing) => throw new NotSupportedException();
+
+    /// <summary>Binds update columns (non-PK columns, then PK) of <paramref name="instance"/> directly without boxing.</summary>
+    void BindUpdate(object instance, SQLiteBindTarget target, int baseIndex) => throw new NotSupportedException();
+
+    /// <summary>Sets the auto-increment primary key directly without reflection.</summary>
+    bool TrySetAutoIncPk(object instance, long id) => false;
+}
+
+/// <summary>
+/// Fast NativeAOT-compatible column binder used by source-generated mappings. Not intended to be used directly.
+/// </summary>
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public readonly ref struct SQLiteBindTarget
+{
+    private readonly PreparedStatement _statement;
+    private readonly SQLiteConnection _connection;
+    private readonly IntPtr _ptr;
+
+    internal SQLiteBindTarget(PreparedStatement statement, SQLiteConnection connection)
+    {
+        _statement = statement;
+        _connection = connection;
+        _ptr = statement.Ptr;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public void BindInt(int index, int value)
+    {
+        if (_ptr != IntPtr.Zero) NativeFast.sqlite3_bind_int(_ptr, index, value);
+        else RawApi.sqlite3_bind_int(_statement.Handle, index, value);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public void BindInt64(int index, long value)
+    {
+        if (_ptr != IntPtr.Zero) NativeFast.sqlite3_bind_int64(_ptr, index, value);
+        else RawApi.sqlite3_bind_int64(_statement.Handle, index, value);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public void BindDouble(int index, double value)
+    {
+        if (_ptr != IntPtr.Zero) NativeFast.sqlite3_bind_double(_ptr, index, value);
+        else RawApi.sqlite3_bind_double(_statement.Handle, index, value);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public void BindNull(int index)
+    {
+        if (_ptr != IntPtr.Zero) NativeFast.sqlite3_bind_null(_ptr, index);
+        else RawApi.sqlite3_bind_null(_statement.Handle, index);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public void BindString(int index, string? value)
+    {
+        if (value == null) BindNull(index);
+        else if (_ptr != IntPtr.Zero) NativeFast.BindText(_ptr, index, value);
+        else RawApi.sqlite3_bind_text(_statement.Handle, index, value);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public void BindDateTime(int index, DateTime value)
+    {
+        if (_connection.StoreDateTimeAsTicks) BindInt64(index, value.Ticks);
+        else BindValue(index, value);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public void BindTimeSpan(int index, TimeSpan value)
+    {
+        if (_connection.StoreTimeSpanAsTicks) BindInt64(index, value.Ticks);
+        else BindValue(index, value);
+    }
+
+    public void BindValue(int index, object? value) => _connection.BindValue(_statement, index, value);
 }
 
 /// <summary>
