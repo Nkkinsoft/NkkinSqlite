@@ -111,7 +111,16 @@ jobs:
           NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
         run: |
           if [ -z "$NUGET_API_KEY" ]; then
-            echo "::notice::No NUGET_API_KEY secret: packages are attached as artifacts only."
-            exit 0
+            echo "::error::Missing NUGET_API_KEY secret."
+            exit 1
           fi
-          dotnet nuget push "artifacts/packages/NkkinSoft.*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          shopt -s nullglob
+          pkgs=(artifacts/packages/NkkinSoft.*.nupkg)
+          if [ ${#pkgs[@]} -eq 0 ]; then
+            echo "::error::No NkkinSoft.*.nupkg files found in artifacts/packages."
+            exit 1
+          fi
+          for pkg in "${pkgs[@]}"; do
+            echo "Pushing $pkg"
+            dotnet nuget push "$pkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          done
