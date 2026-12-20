@@ -1,32 +1,30 @@
 # NkkinSoft.Sqlite
 
-SQLite ORM and interop packages for .NET 11.
+Modern, high-performance SQLite ORM and interop packages for **.NET 10** and **.NET 11**, with source-generated
+mappings, compiled queries, query interceptors, WAL read pooling, async streaming, incremental BLOB I/O, SIMD vector
+search, and verified zero-warning **NativeAOT** support.
 
-`NkkinSoft.Sqlite` provides synchronous and asynchronous database connections
-in the `NkkinSqlite` namespace. `NkkinSoft.Sqlite.Async` references the ORM
-for projects that install the async package directly.
+## Packages
 
-Initialize the bundled SQLite provider once before opening a connection.
+- **`NkkinSoft.Sqlite`** — core synchronous and asynchronous (`SQLiteAsyncConnection`) ORM built on `SQLitePCLRaw` and SQLite `3.55.0`.
+- **`NkkinSoft.Sqlite.RawProvider`** — the same `NkkinSqlite` ORM API built on `NkkinSoft.Sqlite.Raw` (`1.3.0`), a modernized native interop fork. Choose **either** `NkkinSoft.Sqlite` **or** `NkkinSoft.Sqlite.RawProvider`, not both.
+- **`NkkinSoft.Sqlite.SourceGenerators`** — Roslyn source generator for `[GenerateTableMapping]` (reflection-free NativeAOT readers/binders) and inline LINQ query interceptors. Works with both `NkkinSoft.Sqlite` and `NkkinSoft.Sqlite.RawProvider`.
+- **`NkkinSoft.Sqlite.Async`** — convenience metapackage referencing `NkkinSoft.Sqlite`.
+- **`NkkinSoft.Sqlite.Native.Tuned`** — optional drop-in replacement for `e_sqlite3` (`3.55.0`) compiled with tuned flags (`DEFAULT_MEMSTATUS=0`, `MAX_EXPR_DEPTH=0`, `USE_ALLOCA`) across 8 desktop/server RIDs.
+
+## Quick start
 
 ```csharp
-SQLitePCL.Batteries.Init();
-using var database = new NkkinSqlite.SQLiteConnection(":memory:");
-var sqliteVersion = database.ExecuteScalar<string>("SELECT sqlite_version()");
+using NkkinSqlite;
+
+using var db = new SQLiteConnection(":memory:");
+var sqliteVersion = db.ExecuteScalar<string>("SELECT sqlite_version()");
 ```
 
-`NkkinSoft.Sqlite.SourceGenerators` provides a Roslyn analyzer for models
-annotated with `GenerateTableMappingAttribute`. Reference the ORM alongside it.
+No manual `Batteries.Init()` call is required — the native library initializes automatically on first connection open.
 
-`NkkinSoft.Sqlite.RawProvider` builds the same synchronous and asynchronous
-ORM APIs against the `NkkinSoft.Sqlite.Raw` interop fork. It initializes
-SQLite when a connection is opened. Its connection handle types come from
-`NkkinSoft.Sqlite.Raw`, and it uses the ORM's reflection mapping path.
+## Credits
 
-Choose one ORM package per application. Both expose the `NkkinSqlite`
-namespace. The separate source-generator package targets the upstream
-SQLitePCLRaw variant.
-
-The ORM derives from [sqlite-net](https://github.com/praeclarum/sqlite-net)
-by Frank Krueger and contributors (MIT). The interop fork derives from
-[SQLitePCL.raw](https://github.com/ericsink/SQLitePCL.raw) by Eric Sink and
-contributors (Apache 2.0).
+The ORM derives from [sqlite-net](https://github.com/praeclarum/sqlite-net) by Frank Krueger and contributors (MIT).
+The interop fork (`NkkinSoft.Sqlite.Raw`) derives from [SQLitePCL.raw](https://github.com/ericsink/SQLitePCL.raw)
+by Eric Sink and contributors (Apache 2.0).

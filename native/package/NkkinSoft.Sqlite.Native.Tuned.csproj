@@ -17,7 +17,12 @@
     <DevelopmentDependency>false</DevelopmentDependency>
     <PackageId>NkkinSoft.Sqlite.Native.Tuned</PackageId>
     <Version>3.55.0</Version>
-    <Authors>Nkkin</Authors>
+    <Authors>NkkinSoft</Authors>
+    <Company>NkkinSoft</Company>
+    <PackageProjectUrl>https://github.com/Nkkinsoft/NkkinSqlite</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Nkkinsoft/NkkinSqlite.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageIcon>icon.png</PackageIcon>
     <Description>Faster native SQLite (e_sqlite3) for NkkinSqlite: built from the official amalgamation with the same features as the stock binary, plus DEFAULT_MEMSTATUS=0, MAX_EXPR_DEPTH=0 and USE_ALLOCA. Replaces the stock e_sqlite3 when referenced.</Description>
     <PackageTags>sqlite;native;e_sqlite3;nkkinsqlite;performance</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -42,6 +47,7 @@
   <ItemGroup>
     <None Include="buildTransitive/NkkinSoft.Sqlite.Native.Tuned.targets" Pack="true" PackagePath="buildTransitive/;build/" />
     <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../../icons/nkkinsoft-sqlite-raw.png" Pack="true" PackagePath="icon.png" Visible="false" />
   </ItemGroup>
 
   <Target Name="AddNativeAssets" BeforeTargets="_GetPackageFiles">

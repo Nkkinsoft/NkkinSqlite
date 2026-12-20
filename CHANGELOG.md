@@ -3,6 +3,23 @@
 All notable changes to NkkinSoft.Sqlite (ORM), NkkinSoft.Sqlite.Async, NkkinSoft.Sqlite.SourceGenerators and
 NkkinSoft.Sqlite.Raw (native interop fork). Measurements and methodology: `PERFORMANCE-AUDIT.md`.
 
+## NkkinSoft.Sqlite 2.0.1 / NkkinSoft.Sqlite.Native.Tuned 3.55.0
+
+### NativeAOT & Trimming
+- **Zero-warning `PublishAot=true` builds across both providers:** resolved 28 whole-program ILC trim/AOT warnings across `SQLiteConnection`, `SQLiteCommand`, `SQLiteAsyncConnection`, `SQLiteConnection.Bulk`, `TableMapping`, `RowMaterializer`, `FastColumnSetter`, and `QueryTemplate`.
+  - Replaced `Activator.CreateInstance` with `Expression.Default` in `RowMaterializer` and `Nullable<T>` constructor lookup with `Expression.Convert` in `FastColumnSetter`.
+  - Short-circuited legacy `AppDomain` assembly scanning in `TableMapping` when `RuntimeFeature.IsDynamicCodeCompiled` is `false`, and switched `TableMapping.GetPublicMembers` to `GetProperties(Public | Instance | DeclaredOnly)`.
+  - Removed stale `[RequiresDynamicCode]` / `[RequiresUnreferencedCode]` attributes on `CreateTable`, `GetMapping`, and `SQLiteCommand` query methods so `[GenerateTableMapping]` consumers compile cleanly under `TreatWarningsAsErrors`.
+- **End-to-end NativeAOT smoke test (`tests/NkkinSqlite.AotSmokeTest`):** added and wired into CI for both `NkkinSoft.Sqlite` and `NkkinSoft.Sqlite.RawProvider` (28 runtime checks verified with `DynamicCodeCompiled=False`, ~4.2–4.3 MB self-contained native binaries).
+
+### Native Package & CI
+- **First release of `NkkinSoft.Sqlite.Native.Tuned` `3.55.0`** across all 8 RIDs (`win-x64`, `win-x86`, `win-arm64`, `linux-x64`, `linux-arm64`, `linux-musl-x64`, `osx-arm64`, `osx-x64`), with Linux glibc binaries built against Ubuntu 22.04 (`glibc 2.35`) and verified against the full 306-test suite in CI.
+- Fixed MSVC `win-arm64` tuned builds in `native/build.ps1` (`/FI malloc.h /Dalloca=_alloca`).
+- Fixed `NU1603` restore warnings in `NkkinSqlite.ProviderBenchmarks` and upgraded CI workflow actions to Node 24.
+
+### Benchmarks & Documentation
+- Added `Dapper` (`2.1.100`) to `NkkinSqlite.ComparisonBenchmarks` alongside `sqlite-net-pcl` (`1.11.285`), `Microsoft.Data.Sqlite` (`11.0.1`), and raw `SQLitePCLRaw` (`3.0.5`), and recorded fresh 9-round `.NET 11.0.1` / SQLite `3.55.0` results in `BENCHMARKS.md`, `PERFORMANCE-AUDIT.md`, and `README.md`.
+
 ## NkkinSoft.Sqlite 2.0.0 / NkkinSoft.Sqlite.Raw 1.3.0
 
 ### Highlights

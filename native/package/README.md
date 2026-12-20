@@ -6,7 +6,7 @@ math functions, column metadata), compiled with `-O2`/`/O2` and three options th
 `SQLITE_DEFAULT_MEMSTATUS=0`, `SQLITE_MAX_EXPR_DEPTH=0`, `SQLITE_USE_ALLOCA`.
 
 ```xml
-<PackageReference Include="NkkinSoft.Sqlite" Version="2.0.0-*" />
+<PackageReference Include="NkkinSoft.Sqlite" Version="2.0.1" />
 <PackageReference Include="NkkinSoft.Sqlite.Native.Tuned" Version="3.55.0" />
 ```
 
@@ -15,7 +15,7 @@ copied (RID-agnostic builds and `dotnet publish -r <rid>` alike). To go back to 
 reference, set `<NkkinSqliteUseTunedNative>false</NkkinSqliteUseTunedNative>`.
 
 RIDs: `win-x64`, `win-x86`, `win-arm64`, `linux-x64`, `linux-arm64`, `linux-musl-x64`, `osx-arm64`, `osx-x64`.
-Linux binaries are built against glibc 2.31 (Ubuntu 20.04 / Debian 11 and newer). Android and iOS keep the stock
+Linux binaries are built against glibc 2.35 (Ubuntu 22.04 / Debian 12 and newer). Android and iOS keep the stock
 library.
 
 Check at run time:

@@ -128,15 +128,19 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - name: Build (Linux x64 / macOS universal)
-        if: matrix.os != 'windows-latest' && matrix.rid != 'linux-arm64' && matrix.rid != 'linux-musl-x64'
+      - name: Build (macOS universal)
+        if: matrix.rid == 'osx'
         run: bash native/build.sh ${{ matrix.profile }} ${{ env.SQLITE_VERSION }} ${{ env.SQLITE_YEAR }}
-      - name: Build (Linux arm64 cross-compile)
+      - name: Build (Linux x64 via Ubuntu 22.04 / glibc 2.35)
+        if: matrix.rid == 'linux-x64'
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ubuntu:22.04 bash -c \
+            "apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev curl unzip ca-certificates && TARGET_RID=linux-x64 bash native/build.sh ${{ matrix.profile }} ${{ env.SQLITE_VERSION }} ${{ env.SQLITE_YEAR }}"
+      - name: Build (Linux arm64 cross-compile via Ubuntu 22.04 / glibc 2.35)
         if: matrix.rid == 'linux-arm64'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          TARGET_RID=linux-arm64 CC=aarch64-linux-gnu-gcc bash native/build.sh ${{ matrix.profile }} ${{ env.SQLITE_VERSION }} ${{ env.SQLITE_YEAR }}
+          docker run --rm -v "$PWD:/work" -w /work ubuntu:22.04 bash -c \
+            "apt-get update && apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross curl unzip ca-certificates && TARGET_RID=linux-arm64 CC=aarch64-linux-gnu-gcc bash native/build.sh ${{ matrix.profile }} ${{ env.SQLITE_VERSION }} ${{ env.SQLITE_YEAR }}"
       - name: Build (Linux musl x64 via Alpine container)
         if: matrix.rid == 'linux-musl-x64'
         run: |
