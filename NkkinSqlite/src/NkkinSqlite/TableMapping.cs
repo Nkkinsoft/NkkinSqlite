@@ -199,14 +199,20 @@ public sealed class TableMapping
     /// <summary>
     /// Tries to get a source-generated ISQLiteTableMapping implementation.
     /// </summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2096", Justification = "Type lookup is for generated code only")]
-    [UnconditionalSuppressMessage("Trimming", "IL2071", Justification = "Generated mapping types are preserved")]
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Legacy fallback is skipped under NativeAOT where module-initializer registration is used.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2071", Justification = "Generated mapping types are preserved.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "Legacy fallback is skipped under NativeAOT.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2096", Justification = "Type lookup is for generated code only.")]
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Legacy fallback is skipped under NativeAOT.")]
     private static TableMapping? TryGetSourceGeneratedMapping(Type type, CreateFlags createFlags, bool storeDateTimeAsTicks, bool storeTimeSpanAsTicks)
     {
         // Registered by the generator's module initializer: no reflection, survives trimming.
         var registered = SQLiteGeneratedMappings.TryCreate(type);
         if (registered != null)
             return new TableMapping(registered, createFlags, storeDateTimeAsTicks, storeTimeSpanAsTicks);
+
+        if (!RuntimeFeature.IsDynamicCodeCompiled)
+            return null;
 
         try
         {
@@ -249,7 +255,8 @@ public sealed class TableMapping
     /// <summary>
     /// Creates a TableMapping from a source-generated ISQLiteTableMapping implementation.
     /// </summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2074", Justification = "Generated mapping types are preserved")]
+    [UnconditionalSuppressMessage("Trimming", "IL2074", Justification = "Generated mapping types are preserved.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Legacy reflection path only runs for pre-ISQLiteGeneratedMapping types when dynamic code is available.")]
     internal TableMapping(
         object sourceMapping,
         CreateFlags createFlags,
@@ -437,16 +444,13 @@ public sealed class TableMapping
         var memberNames = new HashSet<string>();
 
         var currentType = type;
-        while (currentType != typeof(object))
+        while (currentType != null && currentType != typeof(object))
         {
-            var typeInfo = currentType.GetTypeInfo();
-
-            var properties = typeInfo.DeclaredProperties
+            var properties = currentType.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 .Where(p => !memberNames.Contains(p.Name) &&
                            p.CanRead && p.CanWrite &&
                            p.GetMethod != null && p.SetMethod != null &&
-                           p.GetMethod.IsPublic && p.SetMethod.IsPublic &&
-                           !p.GetMethod.IsStatic && !p.SetMethod.IsStatic)
+                           p.GetMethod.IsPublic && p.SetMethod.IsPublic)
                 // Sort by MetadataToken to preserve declaration order
                 .OrderBy(p => p.MetadataToken);
 
@@ -456,7 +460,7 @@ public sealed class TableMapping
                 memberNames.Add(prop.Name);
             }
 
-            currentType = typeInfo.BaseType ?? typeof(object);
+            currentType = currentType.BaseType;
         }
 
         return members;

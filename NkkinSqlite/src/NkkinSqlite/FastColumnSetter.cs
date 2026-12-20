@@ -545,9 +545,8 @@ internal static class FastColumnSetter
         Expression setCall;
         if (isNullableProperty)
         {
-            // Wrap the value in Nullable<T> constructor
-            var nullableCtor = propertyType.GetConstructor(new[] { clrType })!;
-            var wrappedValue = Expression.New(nullableCtor, valueExpr);
+            // Wrap the value in Nullable<T> without reflection
+            var wrappedValue = Expression.Convert(valueExpr, propertyType);
             setCall = Expression.Call(instanceCast, setMethod, wrappedValue);
         }
         else

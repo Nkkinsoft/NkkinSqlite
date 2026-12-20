@@ -137,8 +137,6 @@ public sealed class SQLiteCommand : IDisposable
     /// </summary>
     /// <typeparam name="T">The result type.</typeparam>
     /// <returns>A list of results.</returns>
-    [RequiresDynamicCode("Uses reflection to create fast setters and Activator.CreateInstance")]
-    [RequiresUnreferencedCode("Uses reflection to access type members")]
     public List<T> ExecuteQuery<T>()
         where T : new()
     {
@@ -150,8 +148,6 @@ public sealed class SQLiteCommand : IDisposable
     /// </summary>
     /// <typeparam name="T">The result type.</typeparam>
     /// <returns>An enumerable of results.</returns>
-    [RequiresDynamicCode("Uses reflection to create fast setters and Activator.CreateInstance")]
-    [RequiresUnreferencedCode("Uses reflection to access type members")]
     public IEnumerable<T> ExecuteDeferredQuery<T>()
         where T : new()
     {
@@ -165,8 +161,6 @@ public sealed class SQLiteCommand : IDisposable
     /// <typeparam name="T">The result type.</typeparam>
     /// <param name="mapping">The table mapping to use.</param>
     /// <returns>A list of results.</returns>
-    [RequiresDynamicCode("Uses reflection to create fast setters and Activator.CreateInstance")]
-    [RequiresUnreferencedCode("Uses reflection to access type members")]
     public List<T> ExecuteQuery<T>(TableMapping mapping)
         where T : new()
     {
@@ -187,8 +181,6 @@ public sealed class SQLiteCommand : IDisposable
     /// <typeparam name="T">The result type.</typeparam>
     /// <param name="mapping">The table mapping to use.</param>
     /// <returns>An enumerable of results.</returns>
-    [RequiresDynamicCode("Uses reflection to create fast setters and Activator.CreateInstance")]
-    [RequiresUnreferencedCode("Uses reflection to access type members")]
     public IEnumerable<T> ExecuteDeferredQuery<T>(TableMapping mapping)
         where T : new()
     {
@@ -209,8 +201,6 @@ public sealed class SQLiteCommand : IDisposable
     /// </summary>
     /// <typeparam name="T">The scalar type.</typeparam>
     /// <returns>An enumerable of scalar values.</returns>
-    [RequiresDynamicCode("Uses reflection to read column values")]
-    [RequiresUnreferencedCode("Uses reflection to access type members")]
     public IEnumerable<T> ExecuteQueryScalars<T>()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

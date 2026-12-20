@@ -440,6 +440,7 @@ internal static class ExpressionPath
         value as IEnumerable ?? throw new NotSupportedException("Contains requires a collection value.");
 
     /// <summary>Element type of a collection expression, or null when it cannot be determined statically.</summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Collection types referenced in Contains expressions preserve their IEnumerable<T> interface.")]
     public static Type? ElementType(Type collection)
     {
         if (collection.IsArray)

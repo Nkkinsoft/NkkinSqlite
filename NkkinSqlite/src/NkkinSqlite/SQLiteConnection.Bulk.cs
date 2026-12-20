@@ -198,7 +198,7 @@ public sealed partial class SQLiteConnection
 
     private int UpdateListRun(Type objType, IList items, int runStart, int runLength)
     {
-        var mapping = GetMapping(objType);
+        var mapping = GetMappingInternal(objType);
         var pk = mapping.PK;
         if (runLength == 1 || pk == null)
             return UpdateEach(items, runStart, runLength, objType);
@@ -387,7 +387,7 @@ public sealed partial class SQLiteConnection
             return Insert(items[runStart]!, extra, objType);
 
         var createFlags = _tableCreateFlags.TryGetValue(objType, out var flags) ? flags : CreateFlags.None;
-        var mapping = GetMapping(objType, createFlags);
+        var mapping = GetMappingInternal(objType, createFlags);
         var replacing = string.Equals(extra, "OR REPLACE", StringComparison.OrdinalIgnoreCase);
         var autoInc = mapping.AutoPk is { IsAutoInc: true };
         var columns = replacing ? mapping.InsertOrReplaceColumns : mapping.InsertColumns;

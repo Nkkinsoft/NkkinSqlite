@@ -858,7 +858,7 @@ public sealed partial class SQLiteAsyncConnection : IDisposable, IAsyncDisposabl
         {
             try
             {
-                return new ValueTask<CreateTableResult>(_connection.CreateTable(type, createFlags));
+                return new ValueTask<CreateTableResult>(_connection.CreateTableInternal(type, createFlags));
             }
             catch (Exception ex)
             {
@@ -878,7 +878,7 @@ public sealed partial class SQLiteAsyncConnection : IDisposable, IAsyncDisposabl
         await _asyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return _connection.CreateTable(type, createFlags);
+            return _connection.CreateTableInternal(type, createFlags);
         }
         finally
         {

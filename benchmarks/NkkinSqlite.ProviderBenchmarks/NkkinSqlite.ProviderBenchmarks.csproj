@@ -7,8 +7,8 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="NkkinSoft.Sqlite" Version="2.0.0-preview" Aliases="UpstreamOrm" />
-    <PackageReference Include="NkkinSoft.Sqlite.RawProvider" Version="2.0.0-preview" Aliases="ForkOrm" />
+    <PackageReference Include="NkkinSoft.Sqlite" Version="2.0.0" Aliases="UpstreamOrm" />
+    <PackageReference Include="NkkinSoft.Sqlite.RawProvider" Version="2.0.0" Aliases="ForkOrm" />
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="11.0.1" />
   </ItemGroup>
 </Project>

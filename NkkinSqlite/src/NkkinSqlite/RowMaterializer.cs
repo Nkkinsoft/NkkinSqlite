@@ -218,6 +218,7 @@ internal sealed class RowMaterializer
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only used when RuntimeFeature.IsDynamicCodeCompiled is true.")]
     [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "Mapped types are rooted by the caller's generic instantiation.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "JIT-only materializer; NativeAOT uses ISQLiteGeneratedMapping.ReadRow.")]
     [UnconditionalSuppressMessage("Trimming", "IL2077", Justification = "Mapped types are rooted by the caller's generic instantiation.")]
     private static Func<IntPtr, sqlite3_stmt, SQLiteConnection, object> Compile(TableMapping mapping, TableMapping.Column?[] columns, SQLiteConnection connection)
     {
@@ -278,7 +279,7 @@ internal sealed class RowMaterializer
             Expression NumericAssign(MethodInfo reader, Type rawType, Func<Expression, Expression> convert)
             {
                 var v = Expression.Variable(rawType, "v" + i);
-                var zero = Expression.Constant(Activator.CreateInstance(rawType), rawType);
+                var zero = Expression.Default(rawType);
                 return Expression.Block([v],
                     Expression.Assign(v, Expression.Call(reader, ptr, index)),
                     Expression.IfThen(

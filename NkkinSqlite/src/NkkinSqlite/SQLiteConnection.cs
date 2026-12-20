@@ -506,8 +506,6 @@ public sealed partial class SQLiteConnection : IDisposable
     /// <summary>
     /// Gets or creates a table mapping for the given type.
     /// </summary>
-    [RequiresUnreferencedCode("Uses reflection to access type members")]
-    [RequiresDynamicCode("Uses reflection to create table mapping")]
     public TableMapping GetMapping(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)]
         Type type,
@@ -546,8 +544,7 @@ public sealed partial class SQLiteConnection : IDisposable
     /// <summary>
     /// Gets or creates a table mapping for the given type.
     /// </summary>
-    [RequiresUnreferencedCode("Uses reflection to access type members")]
-    [RequiresDynamicCode("Uses reflection to create table mapping")]
+    [UnconditionalSuppressMessage("Trimming", "IL2087", Justification = "Entities marked with [GenerateTableMapping] use compile-time generated mappings without reflection.")]
     public TableMapping GetMapping<T>(CreateFlags createFlags = CreateFlags.None)
         where T : new()
     {
@@ -557,19 +554,24 @@ public sealed partial class SQLiteConnection : IDisposable
     /// <summary>
     /// Creates a table for the given type.
     /// </summary>
-    [RequiresUnreferencedCode("Uses reflection to access type members")]
-    [RequiresDynamicCode("Uses reflection to create table mapping")]
+    [UnconditionalSuppressMessage("Trimming", "IL2087", Justification = "Entities marked with [GenerateTableMapping] use compile-time generated mappings without reflection.")]
     public CreateTableResult CreateTable<T>(CreateFlags createFlags = CreateFlags.ImplicitPK | CreateFlags.AutoIncPK)
         where T : new()
     {
         return CreateTable(typeof(T), createFlags);
     }
 
+    [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "Entities marked with [GenerateTableMapping] use compile-time generated mappings without reflection.")]
+    internal TableMapping GetMappingInternal(Type type, CreateFlags createFlags = CreateFlags.None) =>
+        GetMapping(type, createFlags);
+
+    [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "Entities marked with [GenerateTableMapping] use compile-time generated mappings without reflection.")]
+    internal CreateTableResult CreateTableInternal(Type type, CreateFlags createFlags = CreateFlags.ImplicitPK) =>
+        CreateTable(type, createFlags);
+
     /// <summary>
     /// Creates a table for the given type.
     /// </summary>
-    [RequiresUnreferencedCode("Uses reflection to access type members")]
-    [RequiresDynamicCode("Uses reflection to create table mapping")]
     public CreateTableResult CreateTable(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)]
         Type type,
@@ -857,7 +859,7 @@ public sealed partial class SQLiteConnection : IDisposable
         {
             // Use the CreateFlags that were used to create the table, if available
             var createFlags = _tableCreateFlags.TryGetValue(objType, out var flags) ? flags : CreateFlags.None;
-            mapping = GetMapping(objType, createFlags);
+            mapping = GetMappingInternal(objType, createFlags);
             replacing = string.Equals(extra, "OR REPLACE", StringComparison.OrdinalIgnoreCase);
             cmd = GetInsertCommand(mapping, extra);
             // Compiled, boxing-free binder when available; otherwise box each value as before.
@@ -1003,7 +1005,7 @@ public sealed partial class SQLiteConnection : IDisposable
         ArgumentNullException.ThrowIfNull(obj);
         ArgumentNullException.ThrowIfNull(objType);
 
-        var mapping = GetMapping(objType);
+        var mapping = GetMappingInternal(objType);
         var pk = mapping.PK;
 
         if (pk == null)
@@ -1047,7 +1049,7 @@ public sealed partial class SQLiteConnection : IDisposable
     /// </summary>
     public int Delete(object obj)
     {
-        var mapping = GetMapping(Orm.GetType(obj));
+        var mapping = GetMappingInternal(Orm.GetType(obj));
         var pk = mapping.PK;
         if (pk == null)
             throw new NotSupportedException($"Cannot delete {mapping.TableName}: it has no PK");
