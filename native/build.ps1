@@ -47,7 +47,7 @@ $compat = @(
     '/DSQLITE_ENABLE_PREUPDATE_HOOK', '/DSQLITE_ENABLE_SESSION', '/DSQLITE_ENABLE_SNAPSHOT', '/DSQLITE_LIKE_DOESNT_MATCH_BLOBS',
     '/DSQLITE_API=__declspec(dllexport)', '/DSQLITE_WIN32_MALLOC'
 )
-$tuned = @('/DSQLITE_DEFAULT_MEMSTATUS=0', '/DSQLITE_MAX_EXPR_DEPTH=0', '/DSQLITE_USE_ALLOCA')
+$tuned = @('/DSQLITE_DEFAULT_MEMSTATUS=0', '/DSQLITE_MAX_EXPR_DEPTH=0', '/DSQLITE_USE_ALLOCA', '/FI', 'malloc.h', '/Dalloca=_alloca')
 $defs = switch ($BuildProfile) {
     'compat' { $compat }
     'tuned' { $compat + $tuned }
