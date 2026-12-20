@@ -10,6 +10,8 @@ on:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
+  SQLITE_VERSION: 3.55.0
+  SQLITE_YEAR: 2026
 
 jobs:
   # Build everything (warnings are errors; AOT/trim analyzers run through IsAotCompatible) and run the suite on
@@ -22,21 +24,38 @@ jobs:
         provider: [pcl, raw]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: |
             10.0.x
             11.0.x
-      - name: Build libraries (net10.0 + net11.0)
+      - name: Build solution (net10.0 + net11.0)
         run: dotnet build NkkinSqlite.sln -c Release
       - name: Test (net10.0 + net11.0)
         run: dotnet test tests/NkkinSqlite.Tests/NkkinSqlite.Tests.csproj -c Release -p:UseNkkinRaw=${{ matrix.provider == 'raw' }} --logger "trx;LogFilePrefix=${{ matrix.os }}-${{ matrix.provider }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results-${{ matrix.os }}-${{ matrix.provider }}
           path: tests/NkkinSqlite.Tests/TestResults/*.trx
+
+  # End-to-end NativeAOT publish + execution for both providers (zero trim/AOT warnings, DynamicCodeCompiled=False).
+  aot:
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [pcl, raw]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+      - name: Publish NativeAOT smoke test
+        run: dotnet publish tests/NkkinSqlite.AotSmokeTest/NkkinSqlite.AotSmokeTest.csproj -c Release -r linux-x64 -p:UseNkkinRaw=${{ matrix.provider == 'raw' }} -o artifacts/aot-${{ matrix.provider }}
+      - name: Run NativeAOT binary
+        run: ./artifacts/aot-${{ matrix.provider }}/NkkinSqlite.AotSmokeTest --expect-aot
 
   # Head-to-head numbers on every main build, kept as an artifact so regressions are visible over time.
   benchmarks:
@@ -44,50 +63,160 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.x
       - name: Comparison benchmarks (3 rounds)
         run: dotnet run -c Release --project benchmarks/NkkinSqlite.ComparisonBenchmarks -- 3 "ci-${{ github.sha }}" | tee benchmark-results.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: benchmark-results
           path: benchmark-results.txt
 
-  # Tuned e_sqlite3 builds (see native/README.md).
+  # Tuned e_sqlite3 builds across all 8 RIDs for NkkinSoft.Sqlite.Native.Tuned, plus max-profile builds (see native/README.md).
   native:
     if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        profile: [tuned, max]
+        include:
+          - name: linux-x64-tuned
+            os: ubuntu-latest
+            profile: tuned
+            rid: linux-x64
+          - name: linux-arm64-tuned
+            os: ubuntu-latest
+            profile: tuned
+            rid: linux-arm64
+          - name: linux-musl-x64-tuned
+            os: ubuntu-latest
+            profile: tuned
+            rid: linux-musl-x64
+          - name: win-x64-tuned
+            os: windows-latest
+            profile: tuned
+            rid: win-x64
+            msvc_arch: x64
+          - name: win-x86-tuned
+            os: windows-latest
+            profile: tuned
+            rid: win-x86
+            msvc_arch: x86
+          - name: win-arm64-tuned
+            os: windows-latest
+            profile: tuned
+            rid: win-arm64
+            msvc_arch: amd64_arm64
+          - name: osx-tuned
+            os: macos-latest
+            profile: tuned
+            rid: osx
+          - name: linux-x64-max
+            os: ubuntu-latest
+            profile: max
+            rid: linux-x64
+          - name: win-x64-max
+            os: windows-latest
+            profile: max
+            rid: win-x64
+            msvc_arch: x64
+          - name: osx-max
+            os: macos-latest
+            profile: max
+            rid: osx
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Build (Linux/macOS)
-        if: runner.os != 'Windows'
-        run: bash native/build.sh ${{ matrix.profile }} 3.54.1 2026
+      - uses: actions/checkout@v7
+      - name: Build (Linux x64 / macOS universal)
+        if: matrix.os != 'windows-latest' && matrix.rid != 'linux-arm64' && matrix.rid != 'linux-musl-x64'
+        run: bash native/build.sh ${{ matrix.profile }} ${{ env.SQLITE_VERSION }} ${{ env.SQLITE_YEAR }}
+      - name: Build (Linux arm64 cross-compile)
+        if: matrix.rid == 'linux-arm64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          TARGET_RID=linux-arm64 CC=aarch64-linux-gnu-gcc bash native/build.sh ${{ matrix.profile }} ${{ env.SQLITE_VERSION }} ${{ env.SQLITE_YEAR }}
+      - name: Build (Linux musl x64 via Alpine container)
+        if: matrix.rid == 'linux-musl-x64'
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work alpine:3.20 sh -c \
+            "apk add --no-cache bash gcc musl-dev curl unzip && TARGET_RID=linux-musl-x64 bash native/build.sh ${{ matrix.profile }} ${{ env.SQLITE_VERSION }} ${{ env.SQLITE_YEAR }}"
       - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
-      - name: Build (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./native/build.ps1 -Profile ${{ matrix.profile }} -Version 3.54.1 -Year 2026
-      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-latest'
         with:
-          name: e_sqlite3-${{ matrix.profile }}-${{ runner.os }}
-          path: native/out/**
+          arch: ${{ matrix.msvc_arch }}
+      - name: Build (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: ./native/build.ps1 -Profile ${{ matrix.profile }} -Version ${{ env.SQLITE_VERSION }} -Year ${{ env.SQLITE_YEAR }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e_sqlite3-${{ matrix.profile }}-${{ matrix.rid }}
+          path: native/out
+
+  # Pack all 8 tuned RIDs into NkkinSoft.Sqlite.Native.Tuned, run the full test suite against it, and publish on tags.
+  native-package:
+    if: github.event_name != 'pull_request'
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Download tuned native binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: e_sqlite3-tuned-*
+          path: native/out
+          merge-multiple: true
+      - name: List collected RIDs
+        run: find native/out -type f | sort
+      - name: Pack NkkinSoft.Sqlite.Native.Tuned
+        run: dotnet pack native/package/NkkinSoft.Sqlite.Native.Tuned.csproj -c Release -o artifacts/native-packages
+      - name: Test suite against NkkinSoft.Sqlite.Native.Tuned
+        run: |
+          cat > /tmp/tuned-nuget.config <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local-tuned" value="$PWD/artifacts/native-packages" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+          </configuration>
+          EOF
+          dotnet restore tests/NkkinSqlite.Tests/NkkinSqlite.Tests.csproj -p:UseTunedNative=true --configfile /tmp/tuned-nuget.config
+          dotnet test tests/NkkinSqlite.Tests/NkkinSqlite.Tests.csproj -c Release -f net11.0 --no-restore -p:UseTunedNative=true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-package
+          path: artifacts/native-packages/*.nupkg
+      - name: Push NkkinSoft.Sqlite.Native.Tuned to nuget.org
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          if [ -z "$NUGET_API_KEY" ]; then
+            echo "::error::Missing NUGET_API_KEY secret."
+            exit 1
+          fi
+          for pkg in artifacts/native-packages/NkkinSoft.Sqlite.Native.Tuned.*.nupkg; do
+            echo "Pushing $pkg"
+            dotnet nuget push "$pkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          done
 
   # NuGet packages on version tags.
   pack:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [test, aot]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: |
             10.0.x
@@ -99,7 +228,7 @@ jobs:
           dotnet pack NkkinSqlite/src/NkkinSqlite.SourceGenerators/NkkinSqlite.SourceGenerators.csproj -c Release -o artifacts/packages
           dotnet pack NkkinSqlite/src/NkkinSqlite.RawProvider/NkkinSqlite.RawProvider.csproj -c Release -o artifacts/packages
           dotnet pack NkkinSqlite.Native/src/NkkinSqlite.Native/NkkinSqlite.Native.csproj -c Release -o artifacts/packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           path: |
