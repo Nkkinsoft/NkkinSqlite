@@ -2,15 +2,47 @@
 
 **Scope:** `NkkinSqlite` (ORM, both providers), `NkkinSqlite.Async` and `NkkinSqlite.Native` (interop fork)
 **Targets:** .NET 10 (LTS) and .NET 11, built with C# 15 (`LangVersion latest`, .NET 11 SDK)
-**Status:** 292/292 tests pass on both providers (208 original + 84 added in rounds 3–5), with the source generator and its query interceptors running over the test models.
+**Status:** 306/306 tests pass on both providers (`net10.0` and `net11.0`), with the source generator and its query interceptors running over the test models, plus an end-to-end NativeAOT smoke test (`tests/NkkinSqlite.AotSmokeTest`, `PublishAot=true`, zero ILC trim/AOT warnings) passing on both providers.
 
 | Round | Date | Summary |
 |---|---|---|
+| 7 (v2.0.0) | 2026-12-20 | `[SkipLocalsInit]`/`[SuppressGCTransition]` in `NkkinSqlite.Native` (`1.3.0`), lock-free `SQLitePreparedQuery`, unboxed `int`/`long` async overloads, single-entry lock-free mapping cache, `IList` bulk batching (`0 B` on `InsertAll`, `32 B` on `UpdateAll`), small `Contains` `IN (?, …)` with `[ThreadStatic]` scratch args, reflection-free NativeAOT `BindInsert`/`BindUpdate`/`TrySetAutoIncPk`, 28 ILC trim/AOT warnings resolved, and fresh 6-contender `.NET 11.0.1` / SQLite `3.55.0` benchmarks (`sqlite-net-pcl`, `Dapper`, `Microsoft.Data.Sqlite`, `SQLitePCLRaw`). |
+| 6 | 2026-12-11 | Dependency updates (SQLite 3.55.0, NUnit 5, analyzers), C# 14 `Contains` span overload fixes, and culture-invariant SQL export. |
 | 5 | 2026-12-10 | Multi-row `InsertAll` (2.3× faster) and `UpdateAll`, cheaper string binding everywhere, and a fix for `[GenerateTableMapping]` entities, which were read 2× slower than plain entities on JIT runtimes. |
 | 4 | 2026-12-10 | LINQ translation cache (any query shape is translated once), compiled queries (0.69 µs by id, 7.4× faster than Microsoft.Data.Sqlite), call-site interceptors, a tuned native SQLite package for 8 RIDs, async streaming on the read pool, blob streams, metrics, and SIMD vector search. |
 | 3 | 2026-12-09 | Fixes a critical LINQ bug (captured variables matched every row) and makes LINQ parameterized and 4.5× faster. Fixes the source generator (its output did not compile) and makes it AOT-safe. Adds a WAL read pool (3.2× read throughput), row readers, prepared queries, a native build kit (tuned/max profiles, 9–40% faster SQLite), CI and a changelog. |
 | 2 | 2026-12-07 | Multi-targets .NET 10 and .NET 11. Adds an injection-safe, allocation-free interpolated SQL API, `InsertAll`/`UpdateAll`/`InsertOrReplaceAll`, performance profiles, and synchronous async fast paths. `RunInTransaction` is about 28% faster for bulk writes, and the statement cache is cheaper. |
 | 1 | 2026-12-06 | Statement cache, compiled row materializers, pointer-based native calls, boxing-free inserts, and 4 bug fixes. NkkinSqlite went from 13–500× slower than Microsoft.Data.Sqlite to 1.5–9× faster. |
+
+---
+
+# Round 7 — v2.0.0 / Raw 1.3.0 & NativeAOT Verification (2026-12-20)
+
+## R7.1 Results (.NET 11.0.1, SQLite 3.55.0, 9 rounds)
+
+Measured on Ubuntu 24.04.5 LTS x64 with `.NET 11.0.1` and stock SQLite `3.55.0` across all 6 contenders (`benchmarks/NkkinSqlite.ComparisonBenchmarks/results-v2.0.0.txt`, median µs/op and managed B/op):
+
+| Workload | NkkinSoft.Sqlite | RawProvider | sqlite-net-pcl | Dapper | Microsoft.Data.Sqlite | SQLitePCLRaw (raw) | Managed B/op (Nkkin) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Point read (scalar) | **0.541** | 0.545 | 3.57 | 6.80 | 5.61 | 3.18 | **0 B** |
+| Get object by PK | **1.071** | 1.096 | 21.00 | 16.23 | 12.47 | 8.54 | **104 B** |
+| Map 128 rows (2 cols) | 22.51 | **22.17** | 67.42 | 106.33 | 77.08 | 38.96 | **5,120 B** |
+| Map 1000 rows (7 cols, text/null) | 577.5 | **573.5** | 1,401 | 2,499 | 1,818 | 969.6 | **120,456 B** |
+| Single-row update | 1.870 | **1.786** | 5.71 | 8.62 | 7.45 | 5.38 | **0 B** |
+| Insert 1000 rows in txn | 1,434 | **1,196** | 1,775 | 3,411 | 2,360 | 1,279 | **0 B** |
+| `InsertAll` 1000 rows | 496.9 | **390.1** | 1,619 | — | 2,086 | 1,112 | **0 B** |
+| `UpdateAll` 1000 rows (7 cols) | 1,049 | **903.3** | 7,860 | 8,363 | 3,332 | 1,301 | **32 B** |
+| Async point read | 0.777 | **0.692** | — | 7.14 | 6.32 | 3.45 | **0 B** |
+| Async get object by PK | 1.307 | **1.242** | — | 16.91 | 10.37 | 8.56 | **104 B** |
+| Prepared statement point read (reused) | 0.622 | **0.516** | — | — | 1.685 | 0.629 | **0 B** |
+| LINQ `Where(x => x.Id == id).First()` | 3.059 | **2.715** | 25.44 | — | 11.83 | 8.28 | **1,096 B** |
+| Compiled query by id | 1.310 | **1.193** | — | — | 11.77 | 8.67 | **104 B** |
+| LINQ `ids.Contains(x.Id)` (3 ids) | 10.20 | **10.02** | — | — | 22.99 | 16.66 | **2,136 B** |
+
+Key shifts vs R6:
+- **Zero-allocation hot paths:** scalar point reads (`24 → 0 B`), single-row updates (`24 → 0 B`), async point reads (`56 → 0 B`), and 1,000-row `InsertAll` (`608 → 0 B`) now allocate `0 B`; `UpdateAll` dropped from `2,520 B` to `32 B`; PK lookups dropped from `128 B` to `104 B`.
+- **`RawProvider` leads on nearly every workload:** with `[SkipLocalsInit]`, `[SuppressGCTransition]`, and `ArrayPool` string binding in `NkkinSqlite.Native` `1.3.0`, `RawProvider` beats hand-written `SQLitePCLRaw` even on reused prepared statements (`0.516` vs `0.629` µs) and runs `InsertAll` 2.9× faster (`390` vs `1,112` µs).
+- **End-to-end NativeAOT verification (`tests/NkkinSqlite.AotSmokeTest`):** publishing with `PublishAot=true` and `TreatWarningsAsErrors=true` uncovered 28 whole-program ILC trim/AOT warnings (legacy reflection fallback in `TableMapping`, `Activator.CreateInstance` in `RowMaterializer`, `Nullable<T>` constructor lookup in `FastColumnSetter`, stale `[RequiresDynamicCode]`/`[RequiresUnreferencedCode]` on `CreateTable`/`ExecuteQuery`, and unannotated internal `GetMapping`/`CreateTable` forwarding). All 28 were fixed; both `NkkinSoft.Sqlite` (4.3 MB) and `NkkinSoft.Sqlite.RawProvider` (4.2 MB) publish cleanly with zero warnings and pass all 28 runtime checks with `RuntimeFeature.IsDynamicCodeCompiled == false`.
 
 ---
 

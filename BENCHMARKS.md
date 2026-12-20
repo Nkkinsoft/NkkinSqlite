@@ -1,29 +1,70 @@
 # Benchmark history
 
 Every optimization round of NkkinSoft.Sqlite was measured with the same head-to-head harness
-(`benchmarks/NkkinSqlite.ComparisonBenchmarks`), on the same machine, runtime and native SQLite. This page puts all
-rounds side by side, so you can see what each one changed. The raw output of every run is in
+(`benchmarks/NkkinSqlite.ComparisonBenchmarks`). The raw output of every run is kept in
 `benchmarks/NkkinSqlite.ComparisonBenchmarks/results-*.txt`.
 
-- **Machine:** Linux x64 cloud VM (2 vCPU), Ubuntu 24.04, .NET 9.0.23, SQLite 3.53.4 for every contender.
-  .NET 11 could not be installed there, so the projects were retargeted to `net9.0` for these runs only.
-  Absolute numbers on your PC (Windows, .NET 10/11, SQLite 3.55.0) will be different. The ratios between rows are
-  what carry over.
-- **Method:** each workload is warmed up, then run 9 rounds, with the order of the contenders rotated every round.
-  Values are the **median microseconds per operation** (lower is better). Allocations are managed bytes per
-  operation on the calling thread.
-- **Contenders:** NkkinSoft.Sqlite; Microsoft.Data.Sqlite 11 (the ADO.NET provider EF Core uses); and the same work
-  hand-written against SQLitePCLRaw (in the raw files). They all run on one `e_sqlite3` binary, so differences come
-  from the .NET side only.
-- **Noise:** rows move by about ±5% between runs. The parallel-read rows come from a single sample and move more.
-  When the first workload of a run comes out slow for everyone, that's machine warm-up and the run is repeated.
+## v2.0.0 head-to-head (.NET 11.0.1, SQLite 3.55.0)
 
-## Time per operation (µs, NkkinSoft.Sqlite)
+- **Machine:** Linux x64 cloud VM, Ubuntu 24.04.5 LTS, `.NET 11.0.1`, SQLite `3.55.0` for every contender
+  (`benchmarks/NkkinSqlite.ComparisonBenchmarks/results-v2.0.0.txt`).
+- **Method:** 3 warmup passes, then 9 rounds with contender order rotated every round. Values are **median microseconds
+  per operation** (lower is better) and **managed bytes allocated per operation** on the calling thread.
+- **Contenders:** `NkkinSoft.Sqlite` (`SQLitePCLRaw` provider), `NkkinSoft.Sqlite.RawProvider` (`NkkinSoft.Sqlite.Raw`
+  `1.3.0`), `sqlite-net-pcl` (`1.11.285`), `Dapper` (`2.1.100` on `Microsoft.Data.Sqlite`), `Microsoft.Data.Sqlite`
+  (`11.0.1`, hand-written ADO.NET), and hand-written `SQLitePCLRaw` (`3.0.5`). All six contenders load the exact same
+  `e_sqlite3` `3.55.0` binary.
 
-"Gain since first" compares the latest run with the first round that measured the workload. "vs MDS" compares it
-with Microsoft.Data.Sqlite in the same run.
+### Time per operation (µs, lower is better)
 
-| Workload | Baseline | R1 | R2 | R3 | R4 | R5 | R6 (now) | Gain since first | Microsoft.Data.Sqlite (now) | vs MDS |
+| Workload | NkkinSoft.Sqlite | RawProvider | sqlite-net-pcl | Dapper | Microsoft.Data.Sqlite | SQLitePCLRaw (raw) | Best Nkkin vs MDS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Point read (scalar) | **0.541** | 0.545 | 3.57 | 6.80 | 5.61 | 3.18 | **10.4× faster** |
+| Map 128 rows (2 cols) | 22.51 | **22.17** | 67.42 | 106.33 | 77.08 | 38.96 | **3.5× faster** |
+| Map 1000 rows (7 cols, text/null) | 577.5 | **573.5** | 1,401 | 2,499 | 1,818 | 969.6 | **3.2× faster** |
+| Get object by PK | **1.071** | 1.096 | 21.00 | 16.23 | 12.47 | 8.54 | **11.6× faster** |
+| Single-row update | 1.870 | **1.786** | 5.71 | 8.62 | 7.45 | 5.38 | **4.2× faster** |
+| Insert 1000 rows in txn | 1,434 | **1,196** | 1,775 | 3,411 | 2,360 | 1,279 | **2.0× faster** |
+| Async point read | 0.777 | **0.692** | — | 7.14 | 6.32 | 3.45 | **9.1× faster** |
+| Async get object by PK | 1.307 | **1.242** | — | 16.91 | 10.37 | 8.56 | **8.3× faster** |
+| Point read (interpolated SQL) | 0.805 | **0.719** | — | — | 6.11 | 3.55 | **8.5× faster** |
+| `InsertAll` 1000 rows | 496.9 | **390.1** | 1,619 | — | 2,086 | 1,112 | **5.3× faster** |
+| `UpdateAll` 1000 rows (7 cols) | 1,049 | **903.3** | 7,860 | 8,363 | 3,332 | 1,301 | **3.7× faster** |
+| LINQ `Where(x => x.Id == id).First()` | 3.059 | **2.715** | 25.44 | — | 11.83 | 8.28 | **4.4× faster** |
+| Row reader: map 1000 rows (7 cols) | 544.2 | **537.2** | — | — | 1,838 | 956.4 | **3.4× faster** |
+| Prepared statement point read (reused) | 0.622 | **0.516** | — | — | 1.685 | 0.629 | **3.3× faster** |
+| Compiled query: `Where(x => x.Id == id).FirstOrDefault()` | 1.310 | **1.193** | — | — | 11.77 | 8.67 | **9.9× faster** |
+| LINQ `ids.Contains(x.Id)`, 3 ids, `ToList()` | 10.20 | **10.02** | — | — | 22.99 | 16.66 | **2.3× faster** |
+| Parallel reads (4 workers, file DB, single conn) | 8.80 | — | — | — | — | — | — |
+| Parallel reads (4 workers, file DB, read pool ×4) | **2.71** | — | — | — | — | — | **3.2× vs single** |
+| File DB: autocommit insert (default pragmas) | 11,651 | — | — | — | 11,299 | 11,488 | 1.0× (fsync-bound) |
+| File DB: autocommit insert (Balanced profile) | **27.04** | — | — | — | 11,299 | 11,488 | 418× (WAL + NORMAL) |
+
+### Allocations per operation (bytes, v2.0.0)
+
+| Workload | NkkinSoft.Sqlite | RawProvider | sqlite-net-pcl | Dapper | Microsoft.Data.Sqlite | SQLitePCLRaw (raw) |
+|---|---:|---:|---:|---:|---:|---:|
+| Point read (scalar) | **0** | **0** | 320 | 1,352 | 1,024 | 112 |
+| Single-row update | **0** | **0** | 304 | 1,112 | 784 | 120 |
+| Async point read | **0** | **0** | — | 1,424 | 1,096 | 112 |
+| Point read (interpolated SQL) | **0** | **0** | — | — | 1,024 | 112 |
+| Prepared statement point read (reused) | **0** | **0** | — | — | 520 | **0** |
+| Insert 1000 rows in txn | **0** | **0** | 144,456 | 906,264 | 370,208 | 312 |
+| `InsertAll` 1000 rows | **0** | **0** | 144,810 | — | 370,208 | 312 |
+| `UpdateAll` 1000 rows (7 cols) | **32** | **32** | 2,160,675 | 2,953,912 | 962,232 | 288 |
+| Get object by PK | **104** | **104** | 4,816 | 2,008 | 1,248 | 248 |
+| Async get object by PK | **104** | **104** | — | 2,224 | 1,280 | 248 |
+| Map 128 rows (2 cols) | **5,120** | **5,120** | 6,416 | 12,584 | 5,960 | 5,368 |
+| Map 1000 rows (7 cols, text/null) | **120,456** | **120,456** | 125,144 | 282,080 | 121,336 | 120,744 |
+
+---
+
+## Historical progression (Baseline → R6 on .NET 9.0.23, SQLite 3.53.4)
+
+These earlier runs used a separate Linux x64 cloud VM (2 vCPU, Ubuntu 24.04, `.NET 9.0.23`, SQLite `3.53.4`), so their
+absolute µs values are kept in their own table to compare round-over-round progress cleanly on identical hardware.
+
+| Workload | Baseline | R1 | R2 | R3 | R4 | R5 | R6 | Gain (Baseline → R6) | Microsoft.Data.Sqlite (R6) | R6 vs MDS |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Point read (scalar) | 1.65 | 0.350 | 0.319 | 0.316 | 0.321 | 0.317 | 0.316 | 5.2× | 2.75 | 8.7× faster |
 | Map 128 rows (2 cols) | 524 | 12.24 | 12.12 | 12.20 | 12.40 | 12.41 | 12.26 | 42.7× | 38.72 | 3.2× faster |
@@ -51,17 +92,6 @@ settings (rollback journal, `synchronous=FULL`). With the default pragmas both l
 the time is the disk flush. The row shows what one call to `ApplyPerformanceProfile(Balanced)` does for small
 autocommit writes.
 
-## Allocations per operation (bytes)
-
-| Workload | Baseline | R6 (now) | Microsoft.Data.Sqlite |
-|---|---:|---:|---:|
-| Point read (scalar) | 368 | 24 | 1,032 |
-| Map 128 rows (2 cols) | 18,424 | 5,264 | 5,968 |
-| Map 1000 rows (7 cols, text/null) | 166,560 | 120,600 | 121,344 |
-| Get object by PK | 46,376 | 128 | 1,256 |
-| Single-row update | 352 | 24 | 784 |
-| Insert 1000 rows in txn | 208,504 | 0 | 370,344 |
-
 ## What changed in each round
 
 | Round | Date | What it did | Where it shows |
@@ -72,7 +102,8 @@ autocommit writes.
 | **R3** | 2026-12-09 | Rewrote the LINQ translator (fixing a critical bug where captured variables matched every row). Added the WAL read pool, row readers, prepared queries, performance profiles and fixes to the source generator. | LINQ by-id 9.2 → 2.0 µs, file-DB autocommit 1,617 → 307 µs, parallel reads 3.2× with the pool. |
 | **R4** | 2026-12-10 | LINQ translation cache, compiled queries, query interceptors, `Contains` bound as JSON, the tuned native package, streaming, blob streams, metrics and vector search. | LINQ by-id 2.03 → 1.78 µs, compiled query 0.69 µs, `Contains` 5.7 µs. |
 | **R5** | 2026-12-10 | Multi-row `InsertAll`/`UpdateAll` (up to 50 rows per statement), a compiled `Update` binder, no zero-fill on string binds, and generated mappings using the fast compiled paths. | `InsertAll` 770 → 332 µs, `UpdateAll` 711 µs. |
-| **R6 (now)** | 2026-12-11 | No speed work. Dependency updates (SQLite 3.55.0 package, NUnit 5, analyzers), C# 14 fixes (`Contains` over spans), and SQL export that doesn't depend on regional settings. | Same as R5 within noise, so the fixes cost nothing. (`UpdateAll` 711 → 593 µs and the parallel-read rows are run-to-run variation.) |
+| **R6** | 2026-12-11 | Dependency updates (SQLite 3.55.0 package, NUnit 5, analyzers), C# 14 fixes (`Contains` over spans), and culture-invariant SQL export. | Same as R5 within noise. |
+| **v2.0.0** | 2026-12-20 | `[SkipLocalsInit]`/`[SuppressGCTransition]` in `NkkinSqlite.Native`, lock-free `SQLitePreparedQuery`, unboxed `int`/`long` async overloads, single-entry lock-free mapping cache, `IList` reusable-statement bulk batching, cached `IN (?, …)` for small `Contains` (`0–8`), `[ThreadStatic]` scratch query args, reflection-free NativeAOT `BindInsert`/`BindUpdate`/`TrySetAutoIncPk`, and zero-warning ILC NativeAOT smoke tests. Added `sqlite-net-pcl` and `Dapper` to the comparison suite. | `0 B` on scalar reads, updates, async point reads, and `InsertAll`; `32 B` on `UpdateAll`; `RawProvider` beats hand-written `SQLitePCLRaw` even on reused prepared statements (`0.516` vs `0.629` µs) and beats `Dapper` by 3–15×. |
 
 ## Running the benchmarks yourself
 
@@ -84,7 +115,7 @@ autocommit writes.
 3. Optional: right-click the project → **Properties** → **Debug** → **Open debug launch profiles UI**, and set
    **Command line arguments** to `9 mypc` (number of rounds, then a label printed in the header).
 4. Press **Ctrl+F5** (*Start Without Debugging*). Don't use F5: an attached debugger makes the numbers unreliable.
-5. A console window prints the table, which takes about 40 seconds. Copy it into a `results-*.txt` file to keep it.
+5. A console window prints the table, which takes about 40–60 seconds. Copy it into a `results-*.txt` file to keep it.
 
 Close other heavy programs while it runs, and plug in a laptop (power-saving modes throttle the CPU).
 

@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     Head-to-head comparison: NkkinSoft.Sqlite (SQLitePCLRaw provider), NkkinSoft.Sqlite.RawProvider (native fork),
-    Microsoft.Data.Sqlite and hand-written SQLitePCLRaw code, all on the same runtime and the same e_sqlite3 binary.
+    sqlite-net-pcl, Dapper, Microsoft.Data.Sqlite and hand-written SQLitePCLRaw code, all on the same runtime and the
+    same e_sqlite3 binary.
 
     Run it from the repository root with "dotnet run", Release configuration, this project, and two optional
     program arguments: the number of rounds (default 9) and a label printed with the results.
@@ -19,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\NkkinSqlite\src\NkkinSqlite\NkkinSqlite.csproj" Aliases="UpstreamOrm" />
     <ProjectReference Include="..\..\NkkinSqlite\src\NkkinSqlite.RawProvider\NkkinSqlite.RawProvider.csproj" Aliases="ForkOrm" />
+    <PackageReference Include="Dapper" Version="2.1.100" />
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="11.0.1" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
     <PackageReference Include="sqlite-net-pcl" Version="1.11.285" />

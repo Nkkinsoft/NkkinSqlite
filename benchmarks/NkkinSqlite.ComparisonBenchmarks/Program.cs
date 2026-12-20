@@ -1,21 +1,29 @@
 extern alias UpstreamOrm;
 extern alias ForkOrm;
 
+using System.Data;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Dapper;
 using Microsoft.Data.Sqlite;
 using SQLitePCL;
 using UpstreamConnection = UpstreamOrm::NkkinSqlite.SQLiteConnection;
 using ForkConnection = ForkOrm::NkkinSqlite.SQLiteConnection;
 using SqliteNetConnection = SQLite.SQLiteConnection;
 
+SqlMapper.AddTypeHandler(new TicksDateTimeHandler());
+
 // Workloads -------------------------------------------------------------
 const string lookup = "SELECT Value FROM Data WHERE Id = $value";
+const string dapperLookup = "SELECT Value FROM Data WHERE Id = @value";
 const string scan = "SELECT Id, Value FROM Data ORDER BY Id";
 const string update = "UPDATE Data SET Value = Value + $value WHERE Id = 42";
+const string dapperUpdate = "UPDATE Data SET Value = Value + @value WHERE Id = 42";
 const string wideScan = "SELECT Id, Name, Big, Score, Active, Created, Maybe FROM Wide ORDER BY Id";
 const string wideByPk = "SELECT Id, Name, Big, Score, Active, Created, Maybe FROM Wide WHERE Id = ?";
+const string dapperWideByPk = "SELECT Id, Name, Big, Score, Active, Created, Maybe FROM Wide WHERE Id = @id";
 const string insertSql = "INSERT INTO Ins(Name, Value) VALUES (?, ?)";
+const string dapperInsertSql = "INSERT INTO Ins(Name, Value) VALUES (@Name, @Value)";
 string[] setup =
 [
     "CREATE TABLE Data(Id INTEGER PRIMARY KEY, Value INTEGER NOT NULL)",
@@ -55,17 +63,19 @@ Console.WriteLine("Workload | Implementation | Median µs/op | Min µs/op | Max 
 
 var insertRows = Enumerable.Range(1, 1000).Select(i => new Ins { Name = "row-" + i, Value = i }).ToArray();
 
-Measure("Point read (scalar)", 20000, 42,
+MeasureWithDapper("Point read (scalar)", 20000, 42,
     () => upstream.ExecuteScalar<int>(lookup, 42),
     () => fork.ExecuteScalar<int>(lookup, 42),
     () => sqliteNet.ExecuteScalar<int>("SELECT Value FROM Data WHERE Id = ?", 42),
+    () => microsoft.ExecuteScalar<int>(dapperLookup, new { value = 42 }),
     () => { using var cmd = Mds(lookup, 42); return Convert.ToInt32(cmd.ExecuteScalar()); },
     () => { using var stmt = RawStatement(lookup, 42); Check(raw.sqlite3_step(stmt), raw.SQLITE_ROW); return raw.sqlite3_column_int(stmt, 0); });
 
-Measure("Map 128 rows (2 cols)", 1000, 8256,
+MeasureWithDapper("Map 128 rows (2 cols)", 1000, 8256,
     () => Sum(upstream.Query<Data>(scan)),
     () => Sum(fork.Query<Data>(scan)),
     () => Sum(sqliteNet.Query<Data>(scan)),
+    () => Sum(microsoft.Query<Data>(scan).AsList()),
     () =>
     {
         using var cmd = Mds(scan);
@@ -85,10 +95,11 @@ Measure("Map 128 rows (2 cols)", 1000, 8256,
         return Sum(rows);
     });
 
-Measure("Map 1000 rows (7 cols, text/null)", 100, 500500,
+MeasureWithDapper("Map 1000 rows (7 cols, text/null)", 100, 500500,
     () => WideSum(upstream.Query<Wide>(wideScan)),
     () => WideSum(fork.Query<Wide>(wideScan)),
     () => WideSum(sqliteNet.Query<Wide>(wideScan)),
+    () => WideSum(microsoft.Query<Wide>(wideScan).AsList()),
     () =>
     {
         using var cmd = Mds(wideScan);
@@ -113,10 +124,11 @@ Measure("Map 1000 rows (7 cols, text/null)", 100, 500500,
         return WideSum(rows);
     });
 
-Measure("Get object by PK", 20000, 77,
+MeasureWithDapper("Get object by PK", 20000, 77,
     () => upstream.Get<Wide>(77).Id,
     () => fork.Get<Wide>(77).Id,
     () => sqliteNet.Get<Wide>(77).Id,
+    () => microsoft.QuerySingle<Wide>(dapperWideByPk, new { id = 77 }).Id,
     () =>
     {
         using var cmd = microsoft.CreateCommand(); cmd.CommandText = wideByPk.Replace("?", "$id"); cmd.Parameters.AddWithValue("$id", 77);
@@ -136,14 +148,15 @@ Measure("Get object by PK", 20000, 77,
         return RawWide(stmt).Id;
     });
 
-Measure("Single-row update", 20000, 1,
+MeasureWithDapper("Single-row update", 20000, 1,
     () => upstream.Execute(update, 1),
     () => fork.Execute(update, 1),
     () => sqliteNet.Execute("UPDATE Data SET Value = Value + ? WHERE Id = 42", 1),
+    () => microsoft.Execute(dapperUpdate, new { value = 1 }),
     () => { using var cmd = Mds(update, 1); return cmd.ExecuteNonQuery(); },
     () => { using var stmt = RawStatement(update, 1); Check(raw.sqlite3_step(stmt), raw.SQLITE_DONE); return raw.sqlite3_changes(native); });
 
-Measure("Insert 1000 rows in txn", 20, 1000,
+MeasureWithDapper("Insert 1000 rows in txn", 20, 1000,
     () =>
     {
         upstream.BeginTransaction();
@@ -164,6 +177,15 @@ Measure("Insert 1000 rows in txn", 20, 1000,
         foreach (var row in insertRows) sqliteNet.Insert(row);
         sqliteNet.Commit();
         return sqliteNet.Execute("DELETE FROM Ins");
+    },
+    () =>
+    {
+        using (var tx = microsoft.BeginTransaction())
+        {
+            microsoft.Execute(dapperInsertSql, insertRows, tx);
+            tx.Commit();
+        }
+        return microsoft.Execute("DELETE FROM Ins");
     },
     () =>
     {
@@ -207,15 +229,17 @@ Measure("Insert 1000 rows in txn", 20, 1000,
 // Async API (completes synchronously when uncontended in both libraries) ---------------------------------
 var upstreamAsync = new UpstreamOrm::NkkinSqlite.SQLiteAsyncConnection(upstream);
 var forkAsync = new ForkOrm::NkkinSqlite.SQLiteAsyncConnection(fork);
-Measure4("Async point read", 20000, 7,
+Measure4WithDapper("Async point read", 20000, 7,
     () => upstreamAsync.ExecuteScalarAsync<int>(lookup, 7).GetAwaiter().GetResult(),
     () => forkAsync.ExecuteScalarAsync<int>(lookup, 7).GetAwaiter().GetResult(),
+    () => microsoft.ExecuteScalarAsync<int>(dapperLookup, new { value = 7 }).GetAwaiter().GetResult(),
     () => { using var cmd = Mds(lookup, 7); return Convert.ToInt32(cmd.ExecuteScalarAsync().GetAwaiter().GetResult()); },
     () => { using var stmt = RawStatement(lookup, 7); Check(raw.sqlite3_step(stmt), raw.SQLITE_ROW); return raw.sqlite3_column_int(stmt, 0); });
 
-Measure4("Async get object by PK", 20000, 77,
+Measure4WithDapper("Async get object by PK", 20000, 77,
     () => upstreamAsync.GetAsync<Wide>(77).GetAwaiter().GetResult().Id,
     () => forkAsync.GetAsync<Wide>(77).GetAwaiter().GetResult().Id,
+    () => microsoft.QuerySingleAsync<Wide>(dapperWideByPk, new { id = 77 }).GetAwaiter().GetResult().Id,
     () =>
     {
         using var cmd = microsoft.CreateCommand(); cmd.CommandText = wideByPk.Replace("?", "$id"); cmd.Parameters.AddWithValue("$id", 77);
@@ -454,10 +478,18 @@ var wideUp = upstream.Query<Wide>(wideScan);
 var wideFork = fork.Query<Wide>(wideScan);
 var wideSnp = sqliteNet.Query<Wide>(wideScan);
 const string wideUpdate = "UPDATE Wide SET Name = ?, Big = ?, Score = ?, Active = ?, Created = ?, Maybe = ? WHERE Id = ?";
-Measure("UpdateAll 1000 rows (7 cols)", 20, 1000,
+const string dapperWideUpdate = "UPDATE Wide SET Name = @Name, Big = @Big, Score = @Score, Active = @Active, Created = @Created, Maybe = @Maybe WHERE Id = @Id";
+MeasureWithDapper("UpdateAll 1000 rows (7 cols)", 20, 1000,
     () => upstream.UpdateAll(wideUp),
     () => fork.UpdateAll(wideFork),
     () => sqliteNet.UpdateAll(wideSnp),
+    () =>
+    {
+        using var tx = microsoft.BeginTransaction();
+        var n = microsoft.Execute(dapperWideUpdate, wideUp, tx);
+        tx.Commit();
+        return n;
+    },
     () =>
     {
         using var tx = microsoft.BeginTransaction();
@@ -556,8 +588,14 @@ static void Check(int actual, int expected)
 void Measure(string workload, int operations, int expected, params Func<int>[] implementations) =>
     MeasureNamed(workload, operations, expected, ["NkkinSoft.Sqlite", "NkkinSoft.Sqlite.RawProvider", "sqlite-net-pcl", "Microsoft.Data.Sqlite", "SQLitePCLRaw (raw)"], implementations);
 
+void MeasureWithDapper(string workload, int operations, int expected, params Func<int>[] implementations) =>
+    MeasureNamed(workload, operations, expected, ["NkkinSoft.Sqlite", "NkkinSoft.Sqlite.RawProvider", "sqlite-net-pcl", "Dapper", "Microsoft.Data.Sqlite", "SQLitePCLRaw (raw)"], implementations);
+
 void Measure4(string workload, int operations, int expected, params Func<int>[] implementations) =>
     MeasureNamed(workload, operations, expected, ["NkkinSoft.Sqlite", "NkkinSoft.Sqlite.RawProvider", "Microsoft.Data.Sqlite", "SQLitePCLRaw (raw)"], implementations);
+
+void Measure4WithDapper(string workload, int operations, int expected, params Func<int>[] implementations) =>
+    MeasureNamed(workload, operations, expected, ["NkkinSoft.Sqlite", "NkkinSoft.Sqlite.RawProvider", "Dapper", "Microsoft.Data.Sqlite", "SQLitePCLRaw (raw)"], implementations);
 
 void MeasureNamed(string workload, int operations, int expected, string[] names, Func<int>[] implementations)
 {
@@ -590,6 +628,12 @@ void MeasureNamed(string workload, int operations, int expected, string[] names,
         Array.Sort(t); Array.Sort(b);
         Console.WriteLine(FormattableString.Invariant($"{workload} | {names[index]} | {t[rounds / 2]:F3} | {t[0]:F3} | {t[^1]:F3} | {b[rounds / 2]:F0}"));
     }
+}
+
+sealed class TicksDateTimeHandler : SqlMapper.TypeHandler<DateTime>
+{
+    public override void SetValue(IDbDataParameter parameter, DateTime value) => parameter.Value = value.Ticks;
+    public override DateTime Parse(object value) => value is long ticks ? new DateTime(ticks) : Convert.ToDateTime(value);
 }
 
 public sealed class Data { public int Id { get; set; } public int Value { get; set; } }

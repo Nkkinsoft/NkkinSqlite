@@ -2,7 +2,7 @@
 
 **A modern, fast SQLite ORM for .NET 10 and .NET 11, with source-generated mappings and AOT support.**
 
-[![NuGet](https://img.shields.io/nuget/vpre/NkkinSoft.Sqlite.svg)](https://www.nuget.org/packages/NkkinSoft.Sqlite)
+[![NuGet](https://img.shields.io/nuget/v/NkkinSoft.Sqlite.svg)](https://www.nuget.org/packages/NkkinSoft.Sqlite)
 [![CI](https://github.com/Nkkinsoft/NkkinSqlite/actions/workflows/ci.yml/badge.svg)](https://github.com/Nkkinsoft/NkkinSqlite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](#license)
 [![.NET](https://img.shields.io/badge/.NET-10%20%7C%2011-512BD4.svg)](#supported-platforms)
@@ -76,8 +76,8 @@ var ada = db.Table<Customer>().Where(c => c.Name == "Ada").First();
 ## Quick start
 
 ```powershell
-dotnet add package NkkinSoft.Sqlite --prerelease
-dotnet add package NkkinSoft.Sqlite.SourceGenerators --prerelease   # optional
+dotnet add package NkkinSoft.Sqlite
+dotnet add package NkkinSoft.Sqlite.SourceGenerators   # optional
 ```
 
 No initialization call is needed: the native library loads when the first connection opens.
@@ -377,9 +377,10 @@ The generator writes the mapping, typed row readers and binders at build time, a
 initializer. Behaviour is identical to the reflection path, which still handles every type without the attribute.
 
 - **JIT apps** (the normal case): generated entities use the same compiled fast paths as reflected ones.
-- **Trimmed / NativeAOT apps:** the libraries are `IsAotCompatible`. Mark every entity with
-  `[GenerateTableMapping]`. When dynamic code isn't available, the library reads rows through the generated readers,
-  with no reflection.
+- **Trimmed / NativeAOT apps:** the libraries are `IsAotCompatible` and verified end-to-end with `PublishAot=true`
+  for both `NkkinSoft.Sqlite` and `NkkinSoft.Sqlite.RawProvider` in `tests/NkkinSqlite.AotSmokeTest` (zero trim/AOT
+  warnings). Mark every entity with `[GenerateTableMapping]`. When dynamic code isn't available, the library reads,
+  inserts, and updates rows through the generated code, with no reflection.
 - The generator targets `netstandard2.0` and needs a compiler from the .NET 10 SDK or Visual Studio 2022 17.14+.
 
 ## More features
@@ -414,26 +415,26 @@ new MigrationManager(db)
 
 ## Benchmarks
 
-Median µs per operation, lower is better. All contenders ran on the same machine, runtime and native SQLite. The
-SQLitePCLRaw column is the same work written by hand against the low-level API.
+Median µs per operation, lower is better. All contenders ran on the same machine, runtime (`.NET 11.0.1`) and native
+SQLite (`3.55.0`). `SQLitePCLRaw` is the same work written by hand against the low-level API; `Dapper` runs on
+`Microsoft.Data.Sqlite`.
 
-| Workload | NkkinSoft.Sqlite | Microsoft.Data.Sqlite | SQLitePCLRaw by hand |
-|---|---:|---:|---:|
-| Point read (scalar) | **0.316** | 2.75 | 1.56 |
-| Get object by primary key | **0.611** | 4.94 | 3.55 |
-| Map 128 rows (2 columns) | **12.3** | 38.7 | 20.0 |
-| Map 1,000 rows (7 columns, text/null) | **327** | 970 | 500 |
-| Single-row update | **0.908** | 2.96 | 2.20 |
-| `InsertAll` 1,000 rows | **314** | 1,108 | 796 |
-| `UpdateAll` 1,000 rows (7 columns) | **593** | 1,578 | 805 |
-| LINQ `Where(x => x.Id == id).First()` | **1.81** | 4.99 | 3.52 |
-| Compiled query by id | **0.723** | 5.04 | 3.53 |
-| Async get object by primary key | **0.702** | 4.14 | 3.56 |
+| Workload | NkkinSoft.Sqlite | RawProvider | sqlite-net-pcl | Dapper | Microsoft.Data.Sqlite | SQLitePCLRaw (raw) |
+|---|---:|---:|---:|---:|---:|---:|
+| Point read (scalar) | **0.541** | 0.545 | 3.57 | 6.80 | 5.61 | 3.18 |
+| Get object by primary key | **1.071** | 1.096 | 21.00 | 16.23 | 12.47 | 8.54 |
+| Map 128 rows (2 columns) | 22.5 | **22.2** | 67.4 | 106.3 | 77.1 | 39.0 |
+| Map 1,000 rows (7 columns, text/null) | 578 | **574** | 1,401 | 2,499 | 1,818 | 970 |
+| Single-row update | 1.87 | **1.79** | 5.71 | 8.62 | 7.45 | 5.38 |
+| `InsertAll` 1,000 rows | 497 | **390** | 1,619 | — | 2,086 | 1,112 |
+| `UpdateAll` 1,000 rows (7 columns) | 1,049 | **903** | 7,860 | 8,363 | 3,332 | 1,301 |
+| LINQ `Where(x => x.Id == id).First()` | 3.06 | **2.72** | 25.44 | — | 11.83 | 8.28 |
+| Compiled query by id | 1.31 | **1.19** | — | — | 11.77 | 8.67 |
+| Async get object by primary key | 1.31 | **1.24** | — | 16.91 | 10.37 | 8.56 |
 
-Linux x64, .NET 9, SQLite 3.53.4. Your PC's absolute numbers will differ, but the ratios carry over.
-**[BENCHMARKS.md](BENCHMARKS.md)** has every workload and every optimization round side by side (the first
-version of this fork took 2.6 ms for a by-id lookup), plus how to run the benchmarks yourself, in Visual Studio or
-from a terminal.
+Linux x64, .NET 11.0.1, SQLite 3.55.0 (`results-v2.0.0.txt`). Your PC's absolute numbers will differ, but the ratios
+carry over. **[BENCHMARKS.md](BENCHMARKS.md)** has every workload, allocation counts (`0 B` on scalar reads, updates,
+async reads, and `InsertAll`), and every optimization round side by side, plus how to run the benchmarks yourself.
 
 ## Migrating from sqlite-net-pcl
 
