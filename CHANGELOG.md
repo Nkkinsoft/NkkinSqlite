@@ -3,6 +3,12 @@
 All notable changes to NkkinSoft.Sqlite (ORM), NkkinSoft.Sqlite.Async, NkkinSoft.Sqlite.SourceGenerators and
 NkkinSoft.Sqlite.Raw (native interop fork). Measurements and methodology: `PERFORMANCE-AUDIT.md`.
 
+## NkkinSoft.Sqlite 2.0.2
+
+### Fixed
+- **Source Generator (`NkkinSoft.Sqlite.SourceGenerators`):** fixed `error CS0136` (`A local or parameter named 'v_<N>' cannot be declared in this scope`) when `[GenerateTableMapping]` is applied to entities with nullable value-type properties (`int?`, `double?`, `DateTime?`, `TimeSpan?`, etc.). Generated `BindInsert` now isolates the `replacing` and non-replacing paths into `if` / `else` sibling blocks and emits branch-prefixed pattern variable names (`v_r_<N>`, `v_i_<N>`, `v_u_<N>`).
+- Added unit tests (`GeneratedMappingTests`) and NativeAOT smoke tests (`AotSmokeTest`) covering both `AutoIncrement` and manual primary-key entities with multiple nullable value-type columns across `Insert`, `InsertOrReplace`, `InsertAll`, `Update`, `UpdateAll`, and generated readers.
+
 ## NkkinSoft.Sqlite 2.0.1 / NkkinSoft.Sqlite.Native.Tuned 3.55.0
 
 ### NativeAOT & Trimming

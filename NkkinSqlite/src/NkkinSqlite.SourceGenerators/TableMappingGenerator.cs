@@ -384,11 +384,13 @@ public sealed class TableMappingGenerator : IIncrementalGenerator
         sb.AppendLine("        if (replacing)");
         sb.AppendLine("        {");
         for (int i = 0; i < insertOrReplaceColumns.Length; i++)
-            sb.AppendLine($"            {GenerateBindStatement(insertOrReplaceColumns[i], i + 1)}");
-        sb.AppendLine("            return;");
+            sb.AppendLine($"            {GenerateBindStatement(insertOrReplaceColumns[i], i + 1, "r")}");
         sb.AppendLine("        }");
+        sb.AppendLine("        else");
+        sb.AppendLine("        {");
         for (int i = 0; i < insertColumns.Length; i++)
-            sb.AppendLine($"        {GenerateBindStatement(insertColumns[i], i + 1)}");
+            sb.AppendLine($"            {GenerateBindStatement(insertColumns[i], i + 1, "i")}");
+        sb.AppendLine("        }");
         sb.AppendLine("    }");
 
         ColumnInfo[] updateColumns = pkColumn != null
@@ -400,7 +402,7 @@ public sealed class TableMappingGenerator : IIncrementalGenerator
         sb.AppendLine("    {");
         sb.AppendLine($"        var obj = ({entity.FullTypeName})instance;");
         for (int i = 0; i < updateColumns.Length; i++)
-            sb.AppendLine($"        {GenerateBindStatement(updateColumns[i], i + 1)}");
+            sb.AppendLine($"        {GenerateBindStatement(updateColumns[i], i + 1, "u")}");
         sb.AppendLine("    }");
 
         // Positional statement helpers of ISQLiteTableMapping<T>. The runtime never calls them (it reads through
@@ -723,7 +725,7 @@ public sealed class TableMappingGenerator : IIncrementalGenerator
     }
 
     /// <summary>Typed bind into <c>SQLiteBindTarget</c> (no boxing for primitives, strings and dates).</summary>
-    private static string GenerateBindStatement(ColumnInfo col, int slot)
+    private static string GenerateBindStatement(ColumnInfo col, int slot, string varPrefix)
     {
         var idx = $"baseIndex + {slot}";
         var access = $"obj.@{col.PropertyName}";
@@ -753,7 +755,7 @@ public sealed class TableMappingGenerator : IIncrementalGenerator
 
         if (col.IsNullableValueType)
         {
-            var vName = $"v_{slot}";
+            var vName = $"v_{varPrefix}_{slot}";
             var body = directCall(vName);
             return body != null
                 ? $"if ({access} is {{ }} {vName}) {{ {body} }} else target.BindNull({idx});"

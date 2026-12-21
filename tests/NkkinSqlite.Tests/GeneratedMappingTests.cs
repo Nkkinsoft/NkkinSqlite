@@ -113,4 +113,117 @@ public class GeneratedMappingTests
         Assert.That(generated[1].Initialized, Is.EqualTo(7), "NULL leaves initializers untouched");
         Assert.That(generated[1].Name, Is.Null);
     }
+
+    [Test]
+    public void GeneratedMapping_MultipleNullableValueTypes_AutoIncPk_InsertReplaceUpdateRead()
+    {
+        using var db = new SQLiteConnection(":memory:");
+        db.CreateTable<GenNullableEntity>();
+
+        var when = new DateTime(2026, 12, 21, 9, 30, 0, DateTimeKind.Utc);
+        var span = TimeSpan.FromMinutes(37);
+        var offset = new DateTimeOffset(2026, 12, 21, 9, 30, 0, TimeSpan.Zero);
+        var guid = Guid.NewGuid();
+
+        var populated = new GenNullableEntity
+        {
+            Count = 12,
+            Big = 987_654_321_000L,
+            Score = 4.25,
+            Flag = true,
+            Price = 12.5m,
+            When = when,
+            Duration = span,
+            Offset = offset,
+            Key = guid,
+            Kind = GenKind.Alpha,
+        };
+        var empty = new GenNullableEntity();
+
+        db.Insert(populated);
+        db.Insert(empty);
+        Assert.That(populated.Id, Is.EqualTo(1));
+        Assert.That(empty.Id, Is.EqualTo(2));
+
+        populated.Score = 8.75;
+        populated.Duration = null;
+        Assert.That(db.Update(populated), Is.EqualTo(1));
+
+        empty.Count = 99;
+        empty.When = when;
+        Assert.That(db.InsertOrReplace(empty), Is.EqualTo(1));
+
+        try
+        {
+            AppContext.SetSwitch("NkkinSqlite.ForceGeneratedReaders", true);
+            var rows = db.Query<GenNullableEntity>("SELECT * FROM GenNullableEntity ORDER BY Id");
+            Assert.That(rows, Has.Count.EqualTo(2));
+            Assert.That((rows[0].Count, rows[0].Big, rows[0].Score, rows[0].Flag, rows[0].Price, rows[0].When, rows[0].Duration, rows[0].Offset, rows[0].Key, rows[0].Kind),
+                Is.EqualTo(((int?)12, (long?)987_654_321_000L, (double?)8.75, (bool?)true, (decimal?)12.5m, (DateTime?)when, (TimeSpan?)null, (DateTimeOffset?)offset, (Guid?)guid, (GenKind?)GenKind.Alpha)));
+            Assert.That((rows[1].Count, rows[1].Big, rows[1].Score, rows[1].Flag, rows[1].When, rows[1].Duration, rows[1].Key, rows[1].Kind),
+                Is.EqualTo(((int?)99, (long?)null, (double?)null, (bool?)null, (DateTime?)when, (TimeSpan?)null, (Guid?)null, (GenKind?)null)));
+        }
+        finally
+        {
+            AppContext.SetSwitch("NkkinSqlite.ForceGeneratedReaders", false);
+        }
+    }
+
+    [Test]
+    public void GeneratedMapping_MultipleNullableValueTypes_ManualPk_InsertReplaceUpdateRead()
+    {
+        using var db = new SQLiteConnection(":memory:");
+        db.CreateTable<GenNullableManualPkEntity>();
+
+        var when = new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc);
+        var span = TimeSpan.FromSeconds(95);
+
+        var rows = new[]
+        {
+            new GenNullableManualPkEntity { Id = "k1", Count = 7, Score = 1.5, When = when, Duration = span },
+            new GenNullableManualPkEntity { Id = "k2", Count = null, Score = null, When = null, Duration = null },
+        };
+        db.InsertAll(rows);
+
+        rows[1].Count = 42;
+        rows[1].Score = 3.25;
+        Assert.That(db.UpdateAll(rows), Is.EqualTo(2));
+
+        db.InsertOrReplace(new GenNullableManualPkEntity { Id = "k1", Count = null, Score = 9.5, When = null, Duration = span });
+
+        var k1 = db.Get<GenNullableManualPkEntity>("k1");
+        var k2 = db.Get<GenNullableManualPkEntity>("k2");
+        Assert.That((k1.Count, k1.Score, k1.When, k1.Duration), Is.EqualTo(((int?)null, (double?)9.5, (DateTime?)null, (TimeSpan?)span)));
+        Assert.That((k2.Count, k2.Score, k2.When, k2.Duration), Is.EqualTo(((int?)42, (double?)3.25, (DateTime?)null, (TimeSpan?)null)));
+    }
+}
+
+/// <summary>Regression model for CS0136: AutoIncrement PK with multiple adjacent nullable value-type columns.</summary>
+[GenerateTableMapping]
+public class GenNullableEntity
+{
+    [PrimaryKey, AutoIncrement]
+    public int Id { get; set; }
+    public int? Count { get; set; }
+    public long? Big { get; set; }
+    public double? Score { get; set; }
+    public bool? Flag { get; set; }
+    public decimal? Price { get; set; }
+    public DateTime? When { get; set; }
+    public TimeSpan? Duration { get; set; }
+    public DateTimeOffset? Offset { get; set; }
+    public Guid? Key { get; set; }
+    public GenKind? Kind { get; set; }
+}
+
+/// <summary>Regression model for CS0136: non-AutoIncrement PK where Insert and InsertOrReplace share column slots.</summary>
+[GenerateTableMapping]
+public class GenNullableManualPkEntity
+{
+    [PrimaryKey]
+    public string Id { get; set; } = "";
+    public int? Count { get; set; }
+    public double? Score { get; set; }
+    public DateTime? When { get; set; }
+    public TimeSpan? Duration { get; set; }
 }

@@ -163,6 +163,22 @@ try
     var stats = db.GetStatistics();
     Assert(stats.StatementsPrepared > 0 && stats.StatementCacheHits > 0, "GetStatistics");
 
+    // 10. Multiple nullable value-type columns (regression check for CS0136 + NativeAOT BindInsert/BindUpdate)
+    db.CreateTable<AotNullableItem>();
+    var nullableWhen = new DateTime(2026, 12, 21, 9, 45, 0, DateTimeKind.Utc);
+    var nullableSpan = TimeSpan.FromMinutes(15);
+    var n1 = new AotNullableItem { Id = "a", Count = 5, Score = 2.5, When = nullableWhen, Duration = nullableSpan };
+    var n2 = new AotNullableItem { Id = "b" };
+    Assert(db.Insert(n1) == 1 && db.Insert(n2) == 1, "AotNullableItem Insert");
+    n1.Score = 6.25;
+    n1.Duration = null;
+    Assert(db.Update(n1) == 1, "AotNullableItem Update");
+    Assert(db.InsertOrReplace(new AotNullableItem { Id = "b", Count = 11, When = nullableWhen }) == 1, "AotNullableItem InsertOrReplace");
+    var loadedN1 = db.Get<AotNullableItem>("a");
+    var loadedN2 = db.Get<AotNullableItem>("b");
+    Assert(loadedN1.Count == 5 && loadedN1.Score == 6.25 && loadedN1.When == nullableWhen && loadedN1.Duration is null, "AotNullableItem updated row");
+    Assert(loadedN2.Count == 11 && loadedN2.Score is null && loadedN2.When == nullableWhen && loadedN2.Duration is null, "AotNullableItem replaced row");
+
     var provider =
 #if NKKINSOFT_RAW
         "NkkinSoft.Sqlite.RawProvider";
@@ -209,4 +225,15 @@ public sealed class AotDoc
     public int Id { get; set; }
     public string Tag { get; set; } = "";
     public byte[]? Embedding { get; set; }
+}
+
+[GenerateTableMapping]
+public sealed class AotNullableItem
+{
+    [PrimaryKey]
+    public string Id { get; set; } = "";
+    public int? Count { get; set; }
+    public double? Score { get; set; }
+    public DateTime? When { get; set; }
+    public TimeSpan? Duration { get; set; }
 }
