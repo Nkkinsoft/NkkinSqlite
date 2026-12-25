@@ -442,9 +442,12 @@ public sealed partial class SQLiteConnection
         if (IsInTransaction)
             Rollback();
 
-        // The SafeHandle-based provider API also works when the optional pointer
-        // fast path is unavailable. The pool calls this only for a live lease.
-        if (RawApi.sqlite3_get_autocommit(Handle) == 0)
+        // Raw SQL ("BEGIN") can leave a transaction the wrapper doesn't know about. The direct pointer path is
+        // used when available (every release goes through here); the SafeHandle API covers the rest.
+        var autocommit = _dbPtr != IntPtr.Zero
+            ? NativeFast.sqlite3_get_autocommit(_dbPtr)
+            : RawApi.sqlite3_get_autocommit(Handle);
+        if (autocommit == 0)
             Execute("rollback");
     }
 

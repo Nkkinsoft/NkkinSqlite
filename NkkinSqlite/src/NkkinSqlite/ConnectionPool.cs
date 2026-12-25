@@ -36,7 +36,10 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
     private readonly SQLiteConnectionString _connectionStringParsed;
     private readonly int _maxPoolSize;
     private readonly TimeSpan _idleTimeout;
-    private readonly Queue<PooledConnection> _availableConnections = new();
+    // Idle connections, most recently returned last. Leases take from the end (LIFO), so the warmest connection
+    // (statement cache, page cache) is reused and surplus connections left over from a burst really go idle and
+    // are closed by the cleanup, instead of being kept alive by round-robin reuse.
+    private readonly List<PooledConnection> _availableConnections = new();
     private readonly Dictionary<SQLiteConnection, PooledConnection> _connections = new(ReferenceEqualityComparer.Instance);
     private readonly Timer _cleanupTimer;
     private readonly SemaphoreSlim _leaseSlots;
@@ -115,9 +118,12 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
         _leaseSlots = new SemaphoreSlim(maxPoolSize, maxPoolSize);
         _idleTimeout = idleTimeout ?? TimeSpan.FromMinutes(5);
 
-        // Start cleanup timer
-        _cleanupTimer = new Timer(CleanupIdleConnections, null,
-            TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+        // Check at least once a minute, and as often as the idle timeout for shorter timeouts,
+        // so an idle connection never outlives its timeout by more than one period.
+        var period = _idleTimeout > TimeSpan.Zero
+            ? TimeSpan.FromTicks(Math.Clamp(_idleTimeout.Ticks, MinimumCleanupPeriod.Ticks, MaximumCleanupPeriod.Ticks))
+            : MaximumCleanupPeriod;
+        _cleanupTimer = new Timer(CleanupIdleConnections, null, period, period);
     }
 
     private static SQLiteConnectionString ParsePoolConnectionString(string connectionString)
@@ -183,6 +189,9 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
         return new SQLiteAsyncConnection(RentSlot(cancellationToken));
     }
 
+    private static readonly TimeSpan MinimumCleanupPeriod = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan MaximumCleanupPeriod = TimeSpan.FromMinutes(1);
+
     private SQLiteConnection RentSlot(CancellationToken cancellationToken = default)
     {
         try
@@ -192,8 +201,11 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 cancellationToken.ThrowIfCancellationRequested();
 
-                while (_availableConnections.TryDequeue(out var pooled))
+                while (_availableConnections.Count > 0)
                 {
+                    var last = _availableConnections.Count - 1;
+                    var pooled = _availableConnections[last];
+                    _availableConnections.RemoveAt(last);
                     if (pooled.IsValid)
                     {
                         pooled.IsLeased = true;
@@ -203,10 +215,20 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
 
                     DisposeConnection(pooled);
                 }
+            }
 
-                var connection = new SQLiteConnection(_connectionStringParsed);
-                var created = new PooledConnection(connection);
-                _connections.Add(connection, created);
+            // Opening a native connection does file I/O; do it outside the lock so returns and reuse of
+            // idle connections are never stuck behind it. The lease slot already bounds the number of opens.
+            var connection = new SQLiteConnection(_connectionStringParsed);
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    connection.Dispose();
+                    throw new ObjectDisposedException(nameof(SQLiteConnectionPool));
+                }
+
+                _connections.Add(connection, new PooledConnection(connection));
                 _totalCreated++;
                 _inUseCount++;
                 return connection;
@@ -260,8 +282,8 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
                     throw;
                 }
 
-                pooled.LastUsed = DateTime.UtcNow;
-                _availableConnections.Enqueue(pooled);
+                pooled.LastUsedTicks = Environment.TickCount64;
+                _availableConnections.Add(pooled);
             }
             finally
             {
@@ -350,17 +372,20 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
         {
             if (_disposed) return;
 
-            var now = DateTime.UtcNow;
-            // Examine only the entries present at the start; no temporary list,
-            // and a clock adjustment cannot hide an expired entry behind a fresh one.
-            var count = _availableConnections.Count;
-            while (count-- > 0 && _availableConnections.TryDequeue(out var pooled))
+            // A monotonic clock: moving the wall clock back can't keep an idle connection open.
+            var now = Environment.TickCount64;
+            var idleMs = (long)_idleTimeout.TotalMilliseconds;
+            // Oldest first; the list is at most MaxPoolSize long.
+            var kept = 0;
+            for (var i = 0; i < _availableConnections.Count; i++)
             {
-                if (now - pooled.LastUsed > _idleTimeout || !pooled.IsValid)
+                var pooled = _availableConnections[i];
+                if (now - pooled.LastUsedTicks > idleMs || !pooled.IsValid)
                     DisposeConnection(pooled);
                 else
-                    _availableConnections.Enqueue(pooled);
+                    _availableConnections[kept++] = pooled;
             }
+            _availableConnections.RemoveRange(kept, _availableConnections.Count - kept);
         }
     }
 
@@ -380,14 +405,14 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
     private sealed class PooledConnection
     {
         public SQLiteConnection Connection { get; }
-        public DateTime LastUsed { get; set; }
+        public long LastUsedTicks { get; set; }
         public bool IsLeased { get; set; } = true;
         public bool IsValid => !Connection.IsDisposed && Connection.IsOpen;
 
         public PooledConnection(SQLiteConnection connection)
         {
             Connection = connection;
-            LastUsed = DateTime.UtcNow;
+            LastUsedTicks = Environment.TickCount64;
         }
     }
 
@@ -404,8 +429,9 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
             try
             {
                 _cleanupTimer.Dispose();
-                while (_availableConnections.TryDequeue(out var pooled))
+                foreach (var pooled in _availableConnections)
                     DisposeConnection(pooled);
+                _availableConnections.Clear();
             }
             finally
             {

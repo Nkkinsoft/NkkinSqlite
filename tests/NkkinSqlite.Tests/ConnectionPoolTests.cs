@@ -244,4 +244,65 @@ public class ConnectionPoolTests
         Assert.That(pool.AvailableCount, Is.Zero);
         Assert.That(pool.InUseCount, Is.Zero);
     }
+
+    [Test]
+    public void Pool_ReusesTheMostRecentlyReturnedConnection()
+    {
+        using var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: 2);
+        var a = pool.Acquire();
+        var b = pool.Acquire();
+        pool.Release(a);
+        pool.Release(b);
+
+        var next = pool.Acquire();
+        try
+        {
+            Assert.That(next, Is.SameAs(b), "the warmest connection is reused first");
+        }
+        finally
+        {
+            pool.Release(next);
+        }
+    }
+
+    [Test]
+    public async Task Pool_ClosesIdleConnectionsAfterAShortIdleTimeout()
+    {
+        using var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: 3, idleTimeout: TimeSpan.FromMilliseconds(100));
+        var leases = new[] { pool.Acquire(), pool.Acquire(), pool.Acquire() };
+        foreach (var lease in leases) pool.Release(lease);
+        Assert.That(pool.AvailableCount, Is.EqualTo(3));
+
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (pool.AvailableCount > 0 && DateTime.UtcNow < deadline)
+            await Task.Delay(25);
+
+        Assert.That(pool.AvailableCount, Is.Zero);
+        Assert.That(pool.TotalDisposed, Is.EqualTo(3));
+    }
+
+    [Test]
+    public async Task Pool_SurplusConnectionsFromABurstExpireUnderSteadyLightUse()
+    {
+        // With round-robin reuse every connection stayed "recently used" and none ever expired.
+        using var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: 3, idleTimeout: TimeSpan.FromMilliseconds(200));
+        var burst = new[] { pool.Acquire(), pool.Acquire(), pool.Acquire() };
+        foreach (var lease in burst) pool.Release(lease);
+
+        SQLiteConnection? used = null;
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (pool.TotalDisposed < 2 && DateTime.UtcNow < deadline)
+        {
+            var lease = pool.Acquire();
+            used ??= lease;
+            Assert.That(lease, Is.SameAs(used), "light use keeps reusing one connection");
+            Assert.That(lease.ExecuteScalar<int>("select 1"), Is.EqualTo(1));
+            pool.Release(lease);
+            await Task.Delay(20);
+        }
+
+        Assert.That(pool.TotalDisposed, Is.EqualTo(2));
+        Assert.That(pool.AvailableCount, Is.EqualTo(1));
+        Assert.That(used!.ExecuteScalar<int>("select 1"), Is.EqualTo(1));
+    }
 }
