@@ -435,6 +435,19 @@ public sealed partial class SQLiteConnection
     private bool CanBeginOuterTransaction =>
         !IsInTransaction && _dbPtr != IntPtr.Zero && NativeFast.sqlite3_get_autocommit(_dbPtr) != 0;
 
+    /// <summary>Returns a pool lease to autocommit, including transactions started through raw SQL.</summary>
+    internal void ResetPoolTransaction()
+    {
+        ObjectDisposedException.ThrowIf(_disposed || !_open, this);
+        if (IsInTransaction)
+            Rollback();
+
+        // The SafeHandle-based provider API also works when the optional pointer
+        // fast path is unavailable. The pool calls this only for a live lease.
+        if (RawApi.sqlite3_get_autocommit(Handle) == 0)
+            Execute("rollback");
+    }
+
     internal int Changes() => _dbPtr != IntPtr.Zero ? NativeFast.sqlite3_changes(_dbPtr) : RawApi.sqlite3_changes(Handle);
 
     internal long LastInsertRowId() => _dbPtr != IntPtr.Zero ? NativeFast.sqlite3_last_insert_rowid(_dbPtr) : RawApi.sqlite3_last_insert_rowid(Handle);

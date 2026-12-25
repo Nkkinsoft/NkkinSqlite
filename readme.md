@@ -397,7 +397,7 @@ initializer. Behaviour is identical to the reflection path, which still handles 
 | **Migrations** | `new MigrationManager(db).AddMigration(1, "description", upSql, downSql).Migrate()`, plus `Rollback`, `RollbackTo`, `GetHistory`, `Validate`. |
 | **Encryption** | `db.SetEncryptionKey(key)`, `ReKey`, `IsEncrypted`. Needs a SQLCipher-compatible native library. The standard `e_sqlite3` does not encrypt. |
 | **Change tracking** | `db.Attach(entity)` returns a `ChangeTracker<T>` with `HasChanges`, `GetChanges()`, `AcceptChanges()`, `RejectChanges()`. |
-| **Connection pool** | `"app.db".CreatePool(maxPoolSize: 10)`, then `pool.Use(db => ...)` / `UseAsync`. |
+| **Connection pool** | `"app.db".CreatePool(maxPoolSize: 10)`, then `pool.Use(db => ...)` / `UseAsync`. Caps simultaneous leases; `AcquireAsync` supports cancellation while waiting. Return each lease before acquiring another if the pool is full. Returned transactions are rolled back. |
 | **Metrics** | Meter `"NkkinSqlite"` (`SQLiteMetrics.MeterName`): statements prepared, cache hits, LINQ translations, transactions, read-pool traffic. Works with OpenTelemetry and `dotnet-counters`. `db.GetStatistics()` adds SQLite's page-cache and memory counters. |
 
 ```csharp

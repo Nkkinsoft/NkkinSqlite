@@ -108,6 +108,41 @@ public class RowReaderPoolTests
     }
 
     [Test]
+    public void PreparedQuery_DirectTextBindingDoesNotLeakIntoNextExecution()
+    {
+        using var db = Open();
+        using var query = db.Prepare("SELECT COALESCE(?, 'none') || ':' || COALESCE(?, 'none')");
+        Assert.That(query.Bind(1, "first").Bind(2, "second").ExecuteScalar<string>(), Is.EqualTo("first:second"));
+        Assert.That(query.Bind(2, "new").ExecuteScalar<string>(), Is.EqualTo("none:new"));
+        Assert.That(query.Bind(1, (string?)null).ExecuteScalar<string>(), Is.EqualTo("none:none"));
+        Assert.That(query.ExecuteScalar<string>(), Is.EqualTo("none:none"));
+    }
+
+    [Test]
+    public void PreparedQuery_DirectScalarsAboveMaskWidthAreCleared()
+    {
+        using var db = Open();
+        using var query = db.Prepare("SELECT COALESCE(?65, -1)");
+        Assert.That(query.Bind(65, 11).ExecuteScalar<long>(), Is.EqualTo(11));
+        Assert.That(query.ExecuteScalar<long>(), Is.EqualTo(-1));
+        Assert.That(query.Bind(65, 4_000_000_000L).ExecuteScalar<long>(), Is.EqualTo(4_000_000_000L));
+        Assert.That(query.ExecuteScalar<long>(), Is.EqualTo(-1));
+        Assert.That(query.Bind(65, 2.5).ExecuteScalar<double>(), Is.EqualTo(2.5));
+        Assert.That(query.ExecuteScalar<double>(), Is.EqualTo(-1));
+    }
+
+    [Test]
+    public void PreparedQuery_MixedGenericDirectAndArgumentBindingsAreCleared()
+    {
+        using var db = Open();
+        using var query = db.Prepare("SELECT COALESCE(:a, 'x') || COALESCE(:b, 'y') || COALESCE(:c, 'z')");
+        Assert.That(query.Bind(":a", "A").Bind(2, "B").Bind(3, 3).ExecuteScalar<string>(), Is.EqualTo("AB3"));
+        Assert.That(query.Bind(1, "C").ExecuteScalar<string>(), Is.EqualTo("Cyz"));
+        Assert.That(query.ExecuteScalar<string>("D", "E"), Is.EqualTo("DEz"));
+        Assert.That(query.ExecuteScalar<string>(), Is.EqualTo("xyz"));
+    }
+
+    [Test]
     public void PreparedQuery_DisposeAndConnectionClose()
     {
         var db = Open();

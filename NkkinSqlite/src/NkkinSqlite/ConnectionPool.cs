@@ -20,9 +20,7 @@
 // THE SOFTWARE.
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -38,11 +36,13 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
     private readonly SQLiteConnectionString _connectionStringParsed;
     private readonly int _maxPoolSize;
     private readonly TimeSpan _idleTimeout;
-    private readonly ConcurrentQueue<PooledConnection> _availableConnections = new();
-    private readonly ConcurrentDictionary<int, PooledConnection> _inUseConnections = new();
+    private readonly Queue<PooledConnection> _availableConnections = new();
+    private readonly Dictionary<SQLiteConnection, PooledConnection> _connections = new(ReferenceEqualityComparer.Instance);
     private readonly Timer _cleanupTimer;
-    private readonly SemaphoreSlim _creationLock = new(1, 1);
-    private readonly object _statsLock = new();
+    private readonly SemaphoreSlim _leaseSlots;
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly object _gate = new();
+    private int _inUseCount;
     private int _totalCreated;
     private int _totalDisposed;
     private volatile bool _disposed;
@@ -53,26 +53,26 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
     public string ConnectionString => _connectionString;
 
     /// <summary>
-    /// Gets the maximum pool size.
+    /// Gets the maximum number of simultaneous leases and live connections.
     /// </summary>
     public int MaxPoolSize => _maxPoolSize;
 
     /// <summary>
     /// Gets the current number of available connections in the pool.
     /// </summary>
-    public int AvailableCount => _availableConnections.Count;
+    public int AvailableCount { get { lock (_gate) return _availableConnections.Count; } }
 
     /// <summary>
     /// Gets the current number of in-use connections.
     /// </summary>
-    public int InUseCount => _inUseConnections.Count;
+    public int InUseCount { get { lock (_gate) return _inUseCount; } }
 
     /// <summary>
     /// Gets the total number of connections created since pool creation.
     /// </summary>
     public int TotalCreated
     {
-        get { lock (_statsLock) return _totalCreated; }
+        get { lock (_gate) return _totalCreated; }
     }
 
     /// <summary>
@@ -80,28 +80,39 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
     /// </summary>
     public int TotalDisposed
     {
-        get { lock (_statsLock) return _totalDisposed; }
+        get { lock (_gate) return _totalDisposed; }
     }
 
     /// <summary>
     /// Initializes a new connection pool.
     /// </summary>
     /// <param name="connectionString">The connection string or database path.</param>
-    /// <param name="maxPoolSize">Maximum number of connections in the pool.</param>
+    /// <param name="maxPoolSize">Maximum number of live connections and concurrent leases.</param>
     /// <param name="idleTimeout">Time after which idle connections are closed.</param>
     public SQLiteConnectionPool(
         string connectionString,
         int maxPoolSize = 10,
         TimeSpan? idleTimeout = null)
+        : this(connectionString, ParsePoolConnectionString(connectionString), maxPoolSize, idleTimeout)
     {
-        if (string.IsNullOrWhiteSpace(connectionString))
+    }
+
+    internal SQLiteConnectionPool(SQLiteConnectionString connectionString, int maxPoolSize, TimeSpan? idleTimeout)
+        : this(connectionString.DatabasePath, connectionString, maxPoolSize, idleTimeout)
+    {
+    }
+
+    private SQLiteConnectionPool(string connectionString, SQLiteConnectionString parsed, int maxPoolSize, TimeSpan? idleTimeout)
+    {
+        if (string.IsNullOrWhiteSpace(parsed.DatabasePath))
             throw new ArgumentException("Connection string cannot be empty", nameof(connectionString));
         if (maxPoolSize <= 0)
             throw new ArgumentOutOfRangeException(nameof(maxPoolSize), "Max pool size must be positive");
 
         _connectionString = connectionString;
-        _connectionStringParsed = SQLiteConnectionString.Parse(connectionString);
+        _connectionStringParsed = parsed;
         _maxPoolSize = maxPoolSize;
+        _leaseSlots = new SemaphoreSlim(maxPoolSize, maxPoolSize);
         _idleTimeout = idleTimeout ?? TimeSpan.FromMinutes(5);
 
         // Start cleanup timer
@@ -109,102 +120,164 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
             TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
     }
 
+    private static SQLiteConnectionString ParsePoolConnectionString(string connectionString)
+    {
+        if (string.IsNullOrWhiteSpace(connectionString))
+            throw new ArgumentException("Connection string cannot be empty", nameof(connectionString));
+        // The existing API documents either a key/value string or a bare database path.
+        // A path containing '=' can be supplied via Data Source=<path> or the typed overload.
+        return connectionString.Contains('=')
+            ? SQLiteConnectionString.Parse(connectionString)
+            : new SQLiteConnectionString(connectionString, SQLiteOpenFlags.Create | SQLiteOpenFlags.ReadWrite);
+    }
+
     /// <summary>
-    /// Gets a connection from the pool.
+    /// Gets a connection from the pool, waiting if all lease slots are in use.
+    /// Release it before making another acquisition when the pool is at capacity.
     /// </summary>
     public SQLiteConnection Acquire()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-
-        // Try to get an existing connection
-        if (_availableConnections.TryDequeue(out var pooled))
+        try
         {
-            if (pooled.IsValid)
-            {
-                pooled.LastUsed = DateTime.UtcNow;
-                _inUseConnections.TryAdd(pooled.Id, pooled);
-                return pooled.Connection;
-            }
-            else
-            {
-                // Connection is stale, dispose and create new
-                pooled.Dispose();
-                Interlocked.Increment(ref _totalDisposed);
-            }
+            if (!_leaseSlots.Wait(0))
+                _leaseSlots.Wait(_shutdown.Token);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            throw new ObjectDisposedException(nameof(SQLiteConnectionPool));
         }
 
-        // Create new connection
-        return CreateNewConnection();
+        return RentSlot();
     }
 
     /// <summary>
-    /// Asynchronously gets a connection from the pool.
+    /// Asynchronously waits for a connection from the pool. Native SQLite connection
+    /// initialization itself is synchronous. The cancellation token cancels waiting.
     /// </summary>
     public async ValueTask<SQLiteAsyncConnection> AcquireAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        if (_availableConnections.TryDequeue(out var pooled))
+        if (!_leaseSlots.Wait(0))
         {
-            if (pooled.IsValid)
+            try
             {
-                pooled.LastUsed = DateTime.UtcNow;
-                _inUseConnections.TryAdd(pooled.Id, pooled);
-                return new SQLiteAsyncConnection(pooled.Connection);
+                if (cancellationToken.CanBeCanceled)
+                {
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+                    await _leaseSlots.WaitAsync(linked.Token).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _leaseSlots.WaitAsync(_shutdown.Token).ConfigureAwait(false);
+                }
             }
-            else
+            catch (OperationCanceledException) when (_disposed && !cancellationToken.IsCancellationRequested)
             {
-                pooled.Dispose();
-                Interlocked.Increment(ref _totalDisposed);
+                throw new ObjectDisposedException(nameof(SQLiteConnectionPool));
             }
         }
 
-        // Create new connection
-        var syncConn = CreateNewConnection();
-        return new SQLiteAsyncConnection(syncConn);
+        return new SQLiteAsyncConnection(RentSlot(cancellationToken));
+    }
+
+    private SQLiteConnection RentSlot(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                while (_availableConnections.TryDequeue(out var pooled))
+                {
+                    if (pooled.IsValid)
+                    {
+                        pooled.IsLeased = true;
+                        _inUseCount++;
+                        return pooled.Connection;
+                    }
+
+                    DisposeConnection(pooled);
+                }
+
+                var connection = new SQLiteConnection(_connectionStringParsed);
+                var created = new PooledConnection(connection);
+                _connections.Add(connection, created);
+                _totalCreated++;
+                _inUseCount++;
+                return connection;
+            }
+        }
+        catch
+        {
+            _leaseSlots.Release();
+            throw;
+        }
     }
 
     /// <summary>
-    /// Releases a connection back to the pool.
+    /// Releases a connection back to the pool. Pending transactions are rolled
+    /// back; a connection which cannot be reset is discarded. Foreign and already
+    /// idle connections are ignored. A lease must not be used after release.
     /// </summary>
     public void Release(SQLiteConnection connection)
     {
-        if (_disposed) return;
-
-        // Find the pooled connection
-        var pooled = _inUseConnections.Values.FirstOrDefault(p => p.Connection == connection);
-        if (pooled == null)
+        ArgumentNullException.ThrowIfNull(connection);
+        lock (_gate)
         {
-            // Not from this pool, just dispose
-            connection.Dispose();
-            return;
-        }
+            // Do not close foreign connections or a connection already returned to
+            // the idle queue. As with any raw connection pool, a borrower must not
+            // use the connection (or release it again) after it has been returned.
+            if (!_connections.TryGetValue(connection, out var pooled) || !pooled.IsLeased)
+                return;
 
-        if (_inUseConnections.TryRemove(pooled.Id, out _))
-        {
-            pooled.LastUsed = DateTime.UtcNow;
-            if (pooled.IsValid && _availableConnections.Count < _maxPoolSize)
+            pooled.IsLeased = false;
+            _inUseCount--;
+            try
             {
+                if (_disposed || !pooled.IsValid)
+                {
+                    DisposeConnection(pooled);
+                    return;
+                }
+
+                try
+                {
+                    connection.ResetPoolTransaction();
+                }
+                catch (SQLiteException)
+                {
+                    DisposeConnection(pooled);
+                    return;
+                }
+                catch
+                {
+                    DisposeConnection(pooled);
+                    throw;
+                }
+
+                pooled.LastUsed = DateTime.UtcNow;
                 _availableConnections.Enqueue(pooled);
             }
-            else
+            finally
             {
-                pooled.Dispose();
-                Interlocked.Increment(ref _totalDisposed);
+                _leaseSlots.Release();
             }
         }
     }
 
     /// <summary>
-    /// Asynchronously releases a connection back to the pool.
+    /// Releases a connection back to the pool. Cleanup cannot be cancelled.
     /// </summary>
-    public async ValueTask ReleaseAsync(SQLiteAsyncConnection asyncConnection, CancellationToken cancellationToken = default)
+    public ValueTask ReleaseAsync(SQLiteAsyncConnection asyncConnection, CancellationToken cancellationToken = default)
     {
-        if (_disposed) return;
-
-        var connection = asyncConnection.Connection;
-        Release(connection);
-        await ValueTask.CompletedTask;
+        ArgumentNullException.ThrowIfNull(asyncConnection);
+        Release(asyncConnection.Connection);
+        return ValueTask.CompletedTask;
     }
 
     /// <summary>
@@ -228,7 +301,7 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
     /// </summary>
     public async ValueTask<T> UseAsync<T>(Func<SQLiteAsyncConnection, ValueTask<T>> action, CancellationToken cancellationToken = default)
     {
-        var conn = await AcquireAsync(cancellationToken);
+        var conn = await AcquireAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             return await action(conn).ConfigureAwait(false);
@@ -260,7 +333,7 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
     /// </summary>
     public async ValueTask UseAsync(Func<SQLiteAsyncConnection, ValueTask> action, CancellationToken cancellationToken = default)
     {
-        var conn = await AcquireAsync(cancellationToken);
+        var conn = await AcquireAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await action(conn).ConfigureAwait(false);
@@ -271,120 +344,82 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
         }
     }
 
-    private SQLiteConnection CreateNewConnection()
+    private void CleanupIdleConnections(object? state)
     {
-        _creationLock.Wait();
-        try
+        lock (_gate)
         {
-            var connection = new SQLiteConnection(_connectionStringParsed);
-            var pooled = new PooledConnection(connection);
-            Interlocked.Increment(ref _totalCreated);
-            _inUseConnections.TryAdd(pooled.Id, pooled);
-            return connection;
-        }
-        finally
-        {
-            _creationLock.Release();
+            if (_disposed) return;
+
+            var now = DateTime.UtcNow;
+            // Examine only the entries present at the start; no temporary list,
+            // and a clock adjustment cannot hide an expired entry behind a fresh one.
+            var count = _availableConnections.Count;
+            while (count-- > 0 && _availableConnections.TryDequeue(out var pooled))
+            {
+                if (now - pooled.LastUsed > _idleTimeout || !pooled.IsValid)
+                    DisposeConnection(pooled);
+                else
+                    _availableConnections.Enqueue(pooled);
+            }
         }
     }
 
-    private void CleanupIdleConnections(object? state)
+    private void DisposeConnection(PooledConnection pooled)
     {
-        if (_disposed) return;
-
-        var now = DateTime.UtcNow;
-        var toRemove = new List<PooledConnection>();
-
-        while (_availableConnections.TryDequeue(out var pooled))
+        _connections.Remove(pooled.Connection);
+        try
         {
-            if (now - pooled.LastUsed > _idleTimeout || !pooled.IsValid)
-            {
-                toRemove.Add(pooled);
-            }
-            else
-            {
-                _availableConnections.Enqueue(pooled);
-                break; // Queue is ordered by last used, so we can stop
-            }
+            pooled.Connection.Dispose();
         }
-
-        foreach (var pooled in toRemove)
+        finally
         {
-            pooled.Dispose();
-            Interlocked.Increment(ref _totalDisposed);
+            _totalDisposed++;
         }
     }
 
     private sealed class PooledConnection
     {
-        public int Id { get; }
         public SQLiteConnection Connection { get; }
         public DateTime LastUsed { get; set; }
+        public bool IsLeased { get; set; } = true;
         public bool IsValid => !Connection.IsDisposed && Connection.IsOpen;
 
         public PooledConnection(SQLiteConnection connection)
         {
-            Id = Interlocked.Increment(ref _nextId);
             Connection = connection;
             LastUsed = DateTime.UtcNow;
         }
-
-        public void Dispose()
-        {
-            Connection?.Dispose();
-        }
-
-        private static int _nextId;
     }
 
+    /// <summary>
+    /// Closes idle connections and wakes waiting acquisitions. Checked-out
+    /// connections are closed when returned, not during active work.
+    /// </summary>
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-
-        _cleanupTimer.Dispose();
-        _creationLock.Dispose();
-
-        while (_availableConnections.TryDequeue(out var pooled))
+        lock (_gate)
         {
-            pooled.Dispose();
-            Interlocked.Increment(ref _totalDisposed);
+            if (_disposed) return;
+            _disposed = true;
+            try
+            {
+                _cleanupTimer.Dispose();
+                while (_availableConnections.TryDequeue(out var pooled))
+                    DisposeConnection(pooled);
+            }
+            finally
+            {
+                // Waiters and active borrowers may still unwind; keep the lease
+                // semaphore alive until they are done. No OS wait handle is created.
+                _shutdown.Cancel();
+            }
         }
-
-        foreach (var pooled in _inUseConnections.Values)
-        {
-            pooled.Dispose();
-            Interlocked.Increment(ref _totalDisposed);
-        }
-
-        _inUseConnections.Clear();
-        _availableConnections.Clear();
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
-
-        _cleanupTimer.Dispose();
-        _creationLock.Dispose();
-
-        while (_availableConnections.TryDequeue(out var pooled))
-        {
-            pooled.Dispose();
-            Interlocked.Increment(ref _totalDisposed);
-        }
-
-        foreach (var pooled in _inUseConnections.Values)
-        {
-            pooled.Dispose();
-            Interlocked.Increment(ref _totalDisposed);
-        }
-
-        _inUseConnections.Clear();
-        _availableConnections.Clear();
-
-        await ValueTask.CompletedTask;
+        Dispose();
+        return ValueTask.CompletedTask;
     }
 }
 
@@ -412,6 +447,7 @@ public static class ConnectionPoolExtensions
         int maxPoolSize = 10,
         TimeSpan? idleTimeout = null)
     {
-        return new SQLiteConnectionPool(connectionString.DatabasePath, maxPoolSize, idleTimeout);
+        ArgumentNullException.ThrowIfNull(connectionString);
+        return new SQLiteConnectionPool(connectionString, maxPoolSize, idleTimeout);
     }
 }

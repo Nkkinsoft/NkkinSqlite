@@ -1,0 +1,247 @@
+using NUnit.Framework;
+
+namespace NkkinSqlite.Tests;
+
+[TestFixture]
+public class ConnectionPoolTests
+{
+    [Test]
+    public async Task Pool_WaitsAtCapacityAndReusesReturnedConnection()
+    {
+        using var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: 1);
+        var first = pool.Acquire();
+        var waiting = pool.AcquireAsync().AsTask();
+        try
+        {
+            Assert.That(waiting.IsCompleted, Is.False);
+            Assert.That(pool.InUseCount, Is.EqualTo(1));
+            Assert.That(pool.TotalCreated, Is.EqualTo(1));
+        }
+        finally
+        {
+            pool.Release(first);
+        }
+
+        var next = await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            Assert.That(next.Connection, Is.SameAs(first));
+            Assert.That(pool.TotalCreated, Is.EqualTo(1));
+            Assert.That(pool.InUseCount, Is.EqualTo(1));
+        }
+        finally
+        {
+            await pool.ReleaseAsync(next);
+        }
+        Assert.That(pool.AvailableCount, Is.EqualTo(1));
+        Assert.That(pool.InUseCount, Is.Zero);
+    }
+
+    [Test]
+    public async Task Pool_SynchronousAcquireWaitsAtCapacity()
+    {
+        using var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: 1);
+        var first = pool.Acquire();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = Task.Run(() =>
+        {
+            started.SetResult();
+            return pool.Acquire();
+        });
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(await Task.WhenAny(waiting, Task.Delay(50)), Is.Not.SameAs(waiting));
+        }
+        finally
+        {
+            pool.Release(first);
+        }
+        var next = await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            Assert.That(next, Is.SameAs(first));
+        }
+        finally
+        {
+            pool.Release(next);
+        }
+    }
+
+    [Test]
+    public async Task Pool_ConcurrentAcquisitionStaysWithinMaximum()
+    {
+        const int capacity = 3;
+        using var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: capacity);
+        var workers = Enumerable.Range(0, 24).Select(async _ =>
+        {
+            var connection = await pool.AcquireAsync();
+            try
+            {
+                // Hold the lease across an asynchronous operation to exercise
+                // contention instead of only the uncontended queue.
+                Assert.That(pool.InUseCount, Is.InRange(1, capacity));
+                await Task.Delay(5);
+                Assert.That(connection.Connection.ExecuteScalar<int>("SELECT 1"), Is.EqualTo(1));
+            }
+            finally
+            {
+                await pool.ReleaseAsync(connection);
+            }
+        });
+        await Task.WhenAll(workers).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(pool.TotalCreated, Is.InRange(1, capacity));
+        Assert.That(pool.InUseCount, Is.Zero);
+        Assert.That(pool.AvailableCount, Is.EqualTo(pool.TotalCreated));
+    }
+
+    [Test]
+    public async Task Pool_CancelledWaitDoesNotConsumeLease()
+    {
+        using var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: 1);
+        var first = pool.Acquire();
+        try
+        {
+            using var cancellation = new CancellationTokenSource();
+            var waiting = pool.AcquireAsync(cancellation.Token).AsTask();
+            Assert.That(waiting.IsCompleted, Is.False);
+            cancellation.Cancel();
+            await Assert.CatchAsync<OperationCanceledException>(async () => await waiting.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.That(pool.InUseCount, Is.EqualTo(1));
+        }
+        finally
+        {
+            pool.Release(first);
+        }
+
+        using var alreadyCancelled = new CancellationTokenSource();
+        alreadyCancelled.Cancel();
+        await Assert.CatchAsync<OperationCanceledException>(async () => await pool.AcquireAsync(alreadyCancelled.Token));
+        Assert.That(pool.AvailableCount, Is.EqualTo(1));
+        var next = await pool.AcquireAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        await pool.ReleaseAsync(next, alreadyCancelled.Token);
+        Assert.That(pool.InUseCount, Is.Zero);
+        Assert.That(pool.AvailableCount, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void Pool_ReturnRollsBackIncompleteTransaction()
+    {
+        using var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: 1);
+        var first = pool.Acquire();
+        try
+        {
+            first.Execute("CREATE TABLE Test(Value INTEGER)");
+            first.BeginTransaction();
+            first.Execute("INSERT INTO Test VALUES (1)");
+            Assert.That(first.IsInTransaction, Is.True);
+        }
+        finally
+        {
+            pool.Release(first);
+        }
+        var next = pool.Acquire();
+        try
+        {
+            Assert.That(next, Is.SameAs(first));
+            Assert.That(next.IsInTransaction, Is.False);
+            Assert.That(next.ExecuteScalar<int>("SELECT COUNT(*) FROM Test"), Is.Zero);
+            next.Execute("INSERT INTO Test VALUES (2)");
+            Assert.That(next.ExecuteScalar<int>("SELECT Value FROM Test"), Is.EqualTo(2));
+        }
+        finally
+        {
+            pool.Release(next);
+        }
+    }
+
+    [Test]
+    public void Pool_ReturnRollsBackRawSqlTransaction()
+    {
+        using var pool = new SQLiteConnectionPool("Data Source=:memory:", maxPoolSize: 1);
+        var first = pool.Acquire();
+        try
+        {
+            first.Execute("CREATE TABLE Test(Value INTEGER)");
+            first.Execute("BEGIN");
+            first.Execute("INSERT INTO Test VALUES (1)");
+        }
+        finally
+        {
+            pool.Release(first);
+        }
+        var next = pool.Acquire();
+        try
+        {
+            Assert.That(next, Is.SameAs(first));
+            Assert.That(next.ExecuteScalar<int>("SELECT COUNT(*) FROM Test"), Is.Zero);
+        }
+        finally
+        {
+            pool.Release(next);
+        }
+    }
+
+    [Test]
+    public void Pool_PreservesTypedConnectionOptions()
+    {
+        var options = new SQLiteConnectionString(":memory:", SQLiteOpenFlags.Create | SQLiteOpenFlags.ReadWrite, storeDateTimeAsTicks: false);
+        using var pool = options.CreatePool(maxPoolSize: 1);
+        var connection = pool.Acquire();
+        try
+        {
+            Assert.That(connection.StoreDateTimeAsTicks, Is.False);
+        }
+        finally
+        {
+            pool.Release(connection);
+        }
+    }
+
+    [Test]
+    public void Pool_ReturnOfIdleOrForeignConnectionDoesNotDisposeIt()
+    {
+        using var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: 1);
+        using var foreign = new SQLiteConnection(":memory:");
+        var first = pool.Acquire();
+        pool.Release(first);
+        pool.Release(first);
+        pool.Release(foreign);
+        Assert.That(foreign.ExecuteScalar<int>("SELECT 1"), Is.EqualTo(1));
+
+        var next = pool.Acquire();
+        try
+        {
+            Assert.That(next, Is.SameAs(first));
+            Assert.That(pool.TotalCreated, Is.EqualTo(1));
+            Assert.That(next.ExecuteScalar<int>("SELECT 1"), Is.EqualTo(1));
+        }
+        finally
+        {
+            pool.Release(next);
+        }
+    }
+
+    [Test]
+    public async Task Pool_DisposalWakesWaitersAndClosesReturnedLease()
+    {
+        using var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: 1);
+        var first = pool.Acquire();
+        var waiting = pool.AcquireAsync().AsTask();
+        try
+        {
+            Assert.That(waiting.IsCompleted, Is.False);
+            pool.Dispose();
+            await Assert.ThrowsAsync<ObjectDisposedException>(async () => await waiting.WaitAsync(TimeSpan.FromSeconds(5)));
+            // Disposal does not close a database during the borrower's active lease.
+            Assert.That(first.ExecuteScalar<int>("SELECT 1"), Is.EqualTo(1));
+        }
+        finally
+        {
+            pool.Release(first);
+        }
+        Assert.That(pool.TotalDisposed, Is.EqualTo(1));
+        Assert.That(pool.AvailableCount, Is.Zero);
+        Assert.That(pool.InUseCount, Is.Zero);
+    }
+}
