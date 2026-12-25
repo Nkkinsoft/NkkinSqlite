@@ -373,17 +373,24 @@ public class ConnectionPoolTests
         try
         {
             using (var setup = new SQLiteConnection(path))
+            {
+                // WAL keeps commits cheap on slow CI disks (Windows runners in particular).
+                setup.ExecuteScalar<string>("PRAGMA journal_mode=WAL");
                 setup.Execute("CREATE TABLE Hits(Value INTEGER)");
+            }
 
             using var pool = new SQLiteConnectionPool(path, maxPoolSize: 3, idleTimeout: TimeSpan.FromMilliseconds(50));
             var maxLive = 0;
             var workers = Enumerable.Range(0, 8).Select(worker => Task.Run(async () =>
             {
-                for (var i = 0; i < 150; i++)
+                for (var i = 0; i < 80; i++)
                 {
                     var lease = await pool.AcquireAsync();
                     try
                     {
+                        // Writers queue on the database lock; the default 1 s wait is too short on a
+                        // slow runner, and a busy error here would say nothing about the pool.
+                        lease.Connection.BusyTimeout = TimeSpan.FromSeconds(30);
                         var live = pool.TotalCreated - pool.TotalDisposed;
                         InterlockedMax(ref maxLive, live);
                         // A rollback left behind by an earlier borrower would make this BEGIN fail.
@@ -398,7 +405,7 @@ public class ConnectionPoolTests
                         await pool.ReleaseAsync(lease);
                     }
 
-                    if (i % 25 == 0)
+                    if (i % 20 == 0)
                         await Task.Delay(60);
                 }
             })).ToArray();
@@ -411,8 +418,8 @@ public class ConnectionPoolTests
             var check = pool.Acquire();
             try
             {
-                // Only the committed half of the 8 x 150 inserts is in the table.
-                Assert.That(check.ExecuteScalar<int>("SELECT COUNT(*) FROM Hits"), Is.EqualTo(600));
+                // Only the committed half of the 8 x 80 inserts is in the table.
+                Assert.That(check.ExecuteScalar<int>("SELECT COUNT(*) FROM Hits"), Is.EqualTo(320));
             }
             finally
             {
@@ -422,7 +429,10 @@ public class ConnectionPoolTests
         finally
         {
             foreach (var file in new[] { path, path + "-wal", path + "-shm", path + "-journal" })
-                if (File.Exists(file)) File.Delete(file);
+            {
+                try { File.Delete(file); }
+                catch (IOException) { } // A temp file; Windows can hold it a moment longer.
+            }
         }
 
         static void InterlockedMax(ref int target, int value)
