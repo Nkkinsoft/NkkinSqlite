@@ -305,4 +305,133 @@ public class ConnectionPoolTests
         Assert.That(pool.AvailableCount, Is.EqualTo(1));
         Assert.That(used!.ExecuteScalar<int>("select 1"), Is.EqualTo(1));
     }
+
+    [Test]
+    public void Pool_ReleaseOfAConnectionItsBorrowerClosed_FreesTheLease()
+    {
+        using var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: 1);
+        var lease = pool.Acquire();
+        lease.Dispose();
+        pool.Release(lease);
+
+        Assert.That(pool.InUseCount, Is.Zero);
+        Assert.That(pool.AvailableCount, Is.Zero);
+        Assert.That(pool.TotalDisposed, Is.EqualTo(1));
+
+        // The only lease slot is free again, so this does not wait.
+        var next = pool.Acquire();
+        try
+        {
+            Assert.That(next, Is.Not.SameAs(lease));
+            Assert.That(next.ExecuteScalar<int>("select 1"), Is.EqualTo(1));
+        }
+        finally
+        {
+            pool.Release(next);
+        }
+    }
+
+    [Test]
+    public async Task Pool_IdleCleanupClosesTheNativeConnections()
+    {
+        using var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: 2, idleTimeout: TimeSpan.FromMilliseconds(50));
+        var leases = new[] { pool.Acquire(), pool.Acquire() };
+        foreach (var lease in leases) pool.Release(lease);
+
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (pool.TotalDisposed < 2 && DateTime.UtcNow < deadline)
+            await Task.Delay(25);
+
+        Assert.That(pool.TotalDisposed, Is.EqualTo(2));
+        foreach (var lease in leases)
+            Assert.Throws(Is.InstanceOf<Exception>(), () => lease.ExecuteScalar<int>("select 1"));
+    }
+
+    [Test]
+    public void Pool_DisposeClosesIdleConnections()
+    {
+        var pool = new SQLiteConnectionPool(":memory:", maxPoolSize: 2);
+        var leases = new[] { pool.Acquire(), pool.Acquire() };
+        foreach (var lease in leases) pool.Release(lease);
+
+        pool.Dispose();
+
+        Assert.That(pool.AvailableCount, Is.Zero);
+        Assert.That(pool.TotalDisposed, Is.EqualTo(2));
+        foreach (var lease in leases)
+            Assert.Throws(Is.InstanceOf<Exception>(), () => lease.ExecuteScalar<int>("select 1"));
+        Assert.Throws<ObjectDisposedException>(() => pool.Acquire());
+    }
+
+    [Test]
+    public async Task Pool_ConcurrentLeasesWithLeftoverTransactions_StayConsistent()
+    {
+        // Leases race each other, the idle cleanup and returns that must roll back a raw BEGIN.
+        // Every lease handed out is back in autocommit, at most MaxPoolSize connections are live,
+        // and afterwards the counters agree with the idle list.
+        var path = Path.Combine(Path.GetTempPath(), $"nkkin-pool-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var setup = new SQLiteConnection(path))
+                setup.Execute("CREATE TABLE Hits(Value INTEGER)");
+
+            using var pool = new SQLiteConnectionPool(path, maxPoolSize: 3, idleTimeout: TimeSpan.FromMilliseconds(50));
+            var maxLive = 0;
+            var workers = Enumerable.Range(0, 8).Select(worker => Task.Run(async () =>
+            {
+                for (var i = 0; i < 150; i++)
+                {
+                    var lease = await pool.AcquireAsync();
+                    try
+                    {
+                        var live = pool.TotalCreated - pool.TotalDisposed;
+                        InterlockedMax(ref maxLive, live);
+                        // A rollback left behind by an earlier borrower would make this BEGIN fail.
+                        lease.Connection.Execute("BEGIN IMMEDIATE");
+                        lease.Connection.Execute("INSERT INTO Hits VALUES (1)");
+                        if ((worker + i) % 2 == 0)
+                            lease.Connection.Execute("COMMIT");
+                        // Otherwise the transaction is left open for the pool to roll back.
+                    }
+                    finally
+                    {
+                        await pool.ReleaseAsync(lease);
+                    }
+
+                    if (i % 25 == 0)
+                        await Task.Delay(60);
+                }
+            })).ToArray();
+            await Task.WhenAll(workers);
+
+            Assert.That(pool.InUseCount, Is.Zero);
+            Assert.That(maxLive, Is.LessThanOrEqualTo(3));
+            Assert.That(pool.TotalCreated - pool.TotalDisposed, Is.EqualTo(pool.AvailableCount));
+
+            var check = pool.Acquire();
+            try
+            {
+                // Only the committed half of the 8 x 150 inserts is in the table.
+                Assert.That(check.ExecuteScalar<int>("SELECT COUNT(*) FROM Hits"), Is.EqualTo(600));
+            }
+            finally
+            {
+                pool.Release(check);
+            }
+        }
+        finally
+        {
+            foreach (var file in new[] { path, path + "-wal", path + "-shm", path + "-journal" })
+                if (File.Exists(file)) File.Delete(file);
+        }
+
+        static void InterlockedMax(ref int target, int value)
+        {
+            int current;
+            while (value > (current = Volatile.Read(ref target))
+                && Interlocked.CompareExchange(ref target, value, current) != current)
+            {
+            }
+        }
+    }
 }

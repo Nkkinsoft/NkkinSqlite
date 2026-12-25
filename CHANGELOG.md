@@ -13,6 +13,7 @@ NkkinSoft.Sqlite.Raw (native interop fork). Measurements and methodology: `PERFO
 ### Fixed
 - `SQLitePreparedQuery`: every `Bind` overload now records its binding, so a reset clears values bound through the direct `int`/`long`/`double`/`string` paths; binding on a closed connection or detached statement throws `ObjectDisposedException`.
 - `SQLiteConnectionPool`: idle connections are reused most-recent-first, so surplus connections left after a burst now close after the idle timeout instead of being kept alive by round-robin reuse. The idle check runs as often as the idle timeout (between 50 ms and 1 minute) on a monotonic clock. Opening a new native connection no longer blocks returns and reuse of idle connections.
+- `SQLiteConnectionPool` closes discarded connections (expired, broken, or idle at disposal) and rolls back a leftover transaction outside its lock, so a slow close (for example a WAL checkpoint) or rollback no longer blocks other leases. A connection that fails to close no longer throws on the idle-cleanup timer thread, where it would have ended the process.
 - Releasing a lease checks for a leftover transaction through the direct native path when available. Warm acquire + release: 131 ns → 89 ns, 0 bytes allocated (linux-x64, .NET 11, SQLitePCLRaw provider).
 - **`NkkinSoft.Sqlite.Raw` 1.3.1** adds `sqlite3_get_autocommit`, which `NkkinSoft.Sqlite.RawProvider` 2.1.0 calls when a lease is returned; publish Raw 1.3.1 before RawProvider 2.1.0.
 

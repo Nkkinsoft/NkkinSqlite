@@ -194,6 +194,7 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
 
     private SQLiteConnection RentSlot(CancellationToken cancellationToken = default)
     {
+        List<SQLiteConnection>? broken = null;
         try
         {
             lock (_gate)
@@ -213,9 +214,14 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
                         return pooled.Connection;
                     }
 
-                    DisposeConnection(pooled);
+                    (broken ??= new()).Add(Untrack(pooled));
                 }
             }
+
+            // Close idle connections found broken before opening a replacement, so the pool never holds more
+            // native connections than MaxPoolSize. Closing is I/O and stays outside the lock.
+            CloseDiscarded(broken);
+            broken = null;
 
             // Opening a native connection does file I/O; do it outside the lock so returns and reuse of
             // idle connections are never stuck behind it. The lease slot already bounds the number of opens.
@@ -239,6 +245,11 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
             _leaseSlots.Release();
             throw;
         }
+        finally
+        {
+            // Only set when a valid idle connection was handed out above; it never throws.
+            CloseDiscarded(broken);
+        }
     }
 
     /// <summary>
@@ -249,41 +260,75 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
     public void Release(SQLiteConnection connection)
     {
         ArgumentNullException.ThrowIfNull(connection);
+        PooledConnection? pooled;
+        bool discard;
         lock (_gate)
         {
             // Do not close foreign connections or a connection already returned to
             // the idle queue. As with any raw connection pool, a borrower must not
             // use the connection (or release it again) after it has been returned.
-            if (!_connections.TryGetValue(connection, out var pooled) || !pooled.IsLeased)
+            if (!_connections.TryGetValue(connection, out pooled) || !pooled.IsLeased)
                 return;
 
+            // Marking it returned first makes a second Release a no-op while this one finishes.
             pooled.IsLeased = false;
             _inUseCount--;
-            try
-            {
-                if (_disposed || !pooled.IsValid)
-                {
-                    DisposeConnection(pooled);
-                    return;
-                }
+            discard = _disposed || !pooled.IsValid;
 
+            // Common case: a clean, open connection goes straight back to the idle list.
+            if (!discard && !NeedsReset(connection))
+            {
+                pooled.LastUsedTicks = Environment.TickCount64;
+                _availableConnections.Add(pooled);
+                _leaseSlots.Release();
+                return;
+            }
+        }
+
+        // A rollback or a close is I/O, so it runs outside the lock. The connection belongs to
+        // nobody else until it is back in the idle list.
+        try
+        {
+            if (!discard)
+            {
                 try
                 {
                     connection.ResetPoolTransaction();
                 }
                 catch (SQLiteException)
                 {
-                    DisposeConnection(pooled);
-                    return;
+                    discard = true;
                 }
                 catch
                 {
-                    DisposeConnection(pooled);
+                    discard = true;
                     throw;
                 }
+            }
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                // The pool may have been disposed while the transaction was rolled back.
+                discard |= _disposed || !pooled.IsValid;
+                if (discard)
+                {
+                    Untrack(pooled);
+                }
+                else
+                {
+                    pooled.LastUsedTicks = Environment.TickCount64;
+                    _availableConnections.Add(pooled);
+                }
+            }
 
-                pooled.LastUsedTicks = Environment.TickCount64;
-                _availableConnections.Add(pooled);
+            try
+            {
+                // Close before freeing the lease, so a waiter that opens a new connection never
+                // takes the pool above MaxPoolSize native connections.
+                if (discard)
+                    CloseDiscarded(connection);
             }
             finally
             {
@@ -368,6 +413,7 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
 
     private void CleanupIdleConnections(object? state)
     {
+        List<SQLiteConnection>? expired = null;
         lock (_gate)
         {
             if (_disposed) return;
@@ -381,24 +427,59 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
             {
                 var pooled = _availableConnections[i];
                 if (now - pooled.LastUsedTicks > idleMs || !pooled.IsValid)
-                    DisposeConnection(pooled);
+                    (expired ??= new()).Add(Untrack(pooled));
                 else
                     _availableConnections[kept++] = pooled;
             }
             _availableConnections.RemoveRange(kept, _availableConnections.Count - kept);
         }
+
+        // Closing can checkpoint the WAL; keep it off the lock. This runs on a timer thread, where an
+        // exception would end the process, so CloseDiscarded never throws.
+        CloseDiscarded(expired);
     }
 
-    private void DisposeConnection(PooledConnection pooled)
+    private static bool NeedsReset(SQLiteConnection connection)
     {
-        _connections.Remove(pooled.Connection);
         try
         {
-            pooled.Connection.Dispose();
+            return connection.NeedsPoolReset;
         }
-        finally
+        catch (Exception)
         {
-            _totalDisposed++;
+            // Let ResetPoolTransaction decide, outside the lock.
+            return true;
+        }
+    }
+
+    /// <summary>Stops tracking a connection the pool is discarding. Call under <c>_gate</c>, then close it outside.</summary>
+    private SQLiteConnection Untrack(PooledConnection pooled)
+    {
+        _connections.Remove(pooled.Connection);
+        _totalDisposed++;
+        return pooled.Connection;
+    }
+
+    private static void CloseDiscarded(List<SQLiteConnection>? connections)
+    {
+        if (connections is null) return;
+        foreach (var connection in connections)
+            CloseDiscarded(connection);
+    }
+
+    /// <summary>
+    /// Closes a connection the pool no longer uses. Nobody is left to act on a failure to close a
+    /// discarded (often already broken) connection, and it must not stop the others from closing.
+    /// </summary>
+    private static void CloseDiscarded(SQLiteConnection connection)
+    {
+        try
+        {
+            connection.Dispose();
+        }
+        catch (Exception)
+        {
+            // Ignored: see above.
         }
     }
 
@@ -422,23 +503,26 @@ public sealed class SQLiteConnectionPool : IDisposable, IAsyncDisposable
     /// </summary>
     public void Dispose()
     {
+        List<SQLiteConnection>? idle = null;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
-            try
-            {
-                _cleanupTimer.Dispose();
-                foreach (var pooled in _availableConnections)
-                    DisposeConnection(pooled);
-                _availableConnections.Clear();
-            }
-            finally
-            {
-                // Waiters and active borrowers may still unwind; keep the lease
-                // semaphore alive until they are done. No OS wait handle is created.
-                _shutdown.Cancel();
-            }
+            _cleanupTimer.Dispose();
+            foreach (var pooled in _availableConnections)
+                (idle ??= new()).Add(Untrack(pooled));
+            _availableConnections.Clear();
+        }
+
+        try
+        {
+            CloseDiscarded(idle);
+        }
+        finally
+        {
+            // Waiters and active borrowers may still unwind; keep the lease
+            // semaphore alive until they are done. No OS wait handle is created.
+            _shutdown.Cancel();
         }
     }
 
