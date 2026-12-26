@@ -435,6 +435,30 @@ public sealed partial class SQLiteConnection
     private bool CanBeginOuterTransaction =>
         !IsInTransaction && _dbPtr != IntPtr.Zero && NativeFast.sqlite3_get_autocommit(_dbPtr) != 0;
 
+    /// <summary>
+    /// Whether <see cref="ResetPoolTransaction"/> has work to do: a wrapper or raw-SQL transaction is open.
+    /// A cheap check (no I/O), so the pool can return a clean connection without leaving its lock.
+    /// </summary>
+    internal bool NeedsPoolReset =>
+        IsInTransaction
+        || (_dbPtr != IntPtr.Zero ? NativeFast.sqlite3_get_autocommit(_dbPtr) : RawApi.sqlite3_get_autocommit(Handle)) == 0;
+
+    /// <summary>Returns a pool lease to autocommit, including transactions started through raw SQL.</summary>
+    internal void ResetPoolTransaction()
+    {
+        ObjectDisposedException.ThrowIf(_disposed || !_open, this);
+        if (IsInTransaction)
+            Rollback();
+
+        // Raw SQL ("BEGIN") can leave a transaction the wrapper doesn't know about. The direct pointer path is
+        // used when available (every release goes through here); the SafeHandle API covers the rest.
+        var autocommit = _dbPtr != IntPtr.Zero
+            ? NativeFast.sqlite3_get_autocommit(_dbPtr)
+            : RawApi.sqlite3_get_autocommit(Handle);
+        if (autocommit == 0)
+            Execute("rollback");
+    }
+
     internal int Changes() => _dbPtr != IntPtr.Zero ? NativeFast.sqlite3_changes(_dbPtr) : RawApi.sqlite3_changes(Handle);
 
     internal long LastInsertRowId() => _dbPtr != IntPtr.Zero ? NativeFast.sqlite3_last_insert_rowid(_dbPtr) : RawApi.sqlite3_last_insert_rowid(Handle);

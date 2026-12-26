@@ -64,7 +64,7 @@ public sealed class SQLitePreparedQuery : IDisposable
     {
         get
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            EnsureBindable();
             return _statement.Ptr != IntPtr.Zero
                 ? NativeFast.sqlite3_bind_parameter_count(_statement.Ptr)
                 : RawApi.sqlite3_bind_parameter_count(_statement.Handle);
@@ -75,9 +75,7 @@ public sealed class SQLitePreparedQuery : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public SQLitePreparedQuery Bind<TValue>(int index, TValue value)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_statement.IsInUse)
-            throw new InvalidOperationException("The prepared query is executing on another thread.");
+        EnsureBindable();
         var sqlValue = SqlValue.From(value);
         RecordBoundParameter(index, in sqlValue);
         _connection.BindArguments(_statement, index, in sqlValue);
@@ -88,13 +86,8 @@ public sealed class SQLitePreparedQuery : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public SQLitePreparedQuery Bind(int index, int value)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_statement.IsInUse)
-            throw new InvalidOperationException("The prepared query is executing on another thread.");
-        if ((uint)(index - 1) < 64)
-            _boundMask |= 1UL << (index - 1);
-        else
-            _clearAllNeeded = true;
+        EnsureBindable();
+        RecordBoundParameter(index);
         if (_statement.Ptr != IntPtr.Zero)
             NativeFast.sqlite3_bind_int(_statement.Ptr, index, value);
         else
@@ -106,13 +99,8 @@ public sealed class SQLitePreparedQuery : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public SQLitePreparedQuery Bind(int index, long value)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_statement.IsInUse)
-            throw new InvalidOperationException("The prepared query is executing on another thread.");
-        if ((uint)(index - 1) < 64)
-            _boundMask |= 1UL << (index - 1);
-        else
-            _clearAllNeeded = true;
+        EnsureBindable();
+        RecordBoundParameter(index);
         if (_statement.Ptr != IntPtr.Zero)
             NativeFast.sqlite3_bind_int64(_statement.Ptr, index, value);
         else
@@ -124,13 +112,8 @@ public sealed class SQLitePreparedQuery : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public SQLitePreparedQuery Bind(int index, double value)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_statement.IsInUse)
-            throw new InvalidOperationException("The prepared query is executing on another thread.");
-        if ((uint)(index - 1) < 64)
-            _boundMask |= 1UL << (index - 1);
-        else
-            _clearAllNeeded = true;
+        EnsureBindable();
+        RecordBoundParameter(index);
         if (_statement.Ptr != IntPtr.Zero)
             NativeFast.sqlite3_bind_double(_statement.Ptr, index, value);
         else
@@ -142,13 +125,8 @@ public sealed class SQLitePreparedQuery : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public SQLitePreparedQuery Bind(int index, string? value)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_statement.IsInUse)
-            throw new InvalidOperationException("The prepared query is executing on another thread.");
-        if ((uint)(index - 1) < 64)
-            _boundMask |= 1UL << (index - 1);
-        else
-            _clearAllNeeded = true;
+        EnsureBindable();
+        RecordBoundParameter(index);
         if (value == null)
         {
             if (_statement.Ptr != IntPtr.Zero) NativeFast.sqlite3_bind_null(_statement.Ptr, index);
@@ -166,13 +144,31 @@ public sealed class SQLitePreparedQuery : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void RecordBoundParameter(int index, in SqlValue sqlValue)
     {
+        RecordBoundParameter(index);
+        if (!IsCheapScalar(in sqlValue))
+            _hasHeapBindings = true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void RecordBoundParameter(int index)
+    {
+        // Reset only clears native bindings when this flag is set. All overloads,
+        // including the direct scalar/text paths, must record bindings.
+        _statement.HasBindings = true;
         if ((uint)(index - 1) < 64)
             _boundMask |= 1UL << (index - 1);
         else
             _clearAllNeeded = true;
+    }
 
-        if (!IsCheapScalar(in sqlValue))
-            _hasHeapBindings = true;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void EnsureBindable()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_statement.Detached || _connection.IsDisposedInternal || !_connection.IsOpen)
+            throw new ObjectDisposedException(nameof(SQLiteConnection));
+        if (_statement.IsInUse)
+            throw new InvalidOperationException("The prepared query is executing on another thread.");
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -187,7 +183,7 @@ public sealed class SQLitePreparedQuery : IDisposable
     /// <summary>Binds a value to a named parameter (<c>:name</c>, <c>@name</c> or <c>$name</c>, prefix included).</summary>
     public SQLitePreparedQuery Bind<TValue>(string name, TValue value)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        EnsureBindable();
         ArgumentNullException.ThrowIfNull(name);
         var index = _statement.Ptr != IntPtr.Zero
             ? NativeFast.BindParameterIndex(_statement.Ptr, name)
@@ -383,11 +379,11 @@ public sealed class SQLitePreparedQuery : IDisposable
                 for (var i = 0; i < args.Length; i++)
                 {
                     var val = args[i];
-                    if ((uint)i < 64)
-                        _boundMask |= 1UL << i;
-                    else
-                        _clearAllNeeded = true;
-                    if (val is string or byte[])
+                    RecordBoundParameter(i + 1);
+                    if (val is not (null or int or long or double or bool or float or decimal or
+                        byte or sbyte or short or ushort or uint or ulong or DateTimeOffset) &&
+                        !(val is DateTime && _connection.StoreDateTimeAsTicks) &&
+                        !(val is TimeSpan && _connection.StoreTimeSpanAsTicks))
                         _hasHeapBindings = true;
                     _connection.BindValue(_statement, i + 1, val);
                 }

@@ -79,6 +79,12 @@ internal static unsafe class OrmInterop
         return result;
     }
 
+    public static int sqlite3_get_autocommit(DatabaseHandle db)
+    {
+        using var lease = new HandleLease(db);
+        return NativeMethods.sqlite3_get_autocommit(lease.Pointer);
+    }
+
     public static int sqlite3_close_v2(DatabaseHandle db)
     {
         db.Dispose();

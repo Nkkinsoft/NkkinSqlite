@@ -3,6 +3,20 @@
 All notable changes to NkkinSoft.Sqlite (ORM), NkkinSoft.Sqlite.Async, NkkinSoft.Sqlite.SourceGenerators and
 NkkinSoft.Sqlite.Raw (native interop fork). Measurements and methodology: `PERFORMANCE-AUDIT.md`.
 
+## NkkinSoft.Sqlite 2.1.0 / NkkinSoft.Sqlite.Raw 1.3.1
+
+### Changed (behaviour)
+- **`SQLiteConnectionPool` now caps simultaneous leases at `maxPoolSize`.** Before, an acquisition beyond the cap opened an extra connection; now it waits until a lease is returned (`AcquireAsync` honours its cancellation token while waiting). Code that holds a lease while acquiring another one from a full pool now waits forever: return the first lease before acquiring again, or raise `maxPoolSize`.
+- A returned lease is rolled back to autocommit, including transactions started with raw `BEGIN`. A connection that can't be reset is closed instead of reused.
+- A bare database path (`"app.db".CreatePool()`) is accepted as documented, and `SQLiteConnectionString.CreatePool()` keeps the typed open flags and options.
+
+### Fixed
+- `SQLitePreparedQuery`: every `Bind` overload now records its binding, so a reset clears values bound through the direct `int`/`long`/`double`/`string` paths; binding on a closed connection or detached statement throws `ObjectDisposedException`.
+- `SQLiteConnectionPool`: idle connections are reused most-recent-first, so surplus connections left after a burst now close after the idle timeout instead of being kept alive by round-robin reuse. The idle check runs as often as the idle timeout (between 50 ms and 1 minute) on a monotonic clock. Opening a new native connection no longer blocks returns and reuse of idle connections.
+- `SQLiteConnectionPool` closes discarded connections (expired, broken, or idle at disposal) and rolls back a leftover transaction outside its lock, so a slow close (for example a WAL checkpoint) or rollback no longer blocks other leases. A connection that fails to close no longer throws on the idle-cleanup timer thread, where it would have ended the process.
+- Releasing a lease checks for a leftover transaction through the direct native path when available. Warm acquire + release: 131 ns → 89 ns, 0 bytes allocated (linux-x64, .NET 11, SQLitePCLRaw provider).
+- **`NkkinSoft.Sqlite.Raw` 1.3.1** adds `sqlite3_get_autocommit`, which `NkkinSoft.Sqlite.RawProvider` 2.1.0 calls when a lease is returned; publish Raw 1.3.1 before RawProvider 2.1.0.
+
 ## NkkinSoft.Sqlite 2.0.2
 
 ### Fixed
