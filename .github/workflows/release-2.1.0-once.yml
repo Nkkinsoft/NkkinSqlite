@@ -1,0 +1,145 @@
+name: Validate and release SQLite v2.1.0
+on:
+  push:
+    branches: [release-helper/v2.1.0]
+    paths: ['.github/workflows/release-2.1.0-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: sqlite-release-v2.1.0-once
+  cancel-in-progress: false
+env:
+  TARGET_SHA: 9be94907b05c6825874deecf92e45d9d8c52796a
+  TAG: v2.1.0
+  GH_REPO: Nkkinsoft/NkkinSqlite
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+jobs:
+  validate:
+    if: github.repository == 'Nkkinsoft/NkkinSqlite' && github.ref == 'refs/heads/release-helper/v2.1.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TARGET_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Pack all five release libraries
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          dotnet pack NkkinSqlite/src/NkkinSqlite/NkkinSqlite.csproj -c Release -o artifacts/packages
+          dotnet pack NkkinSqlite/src/NkkinSqlite.Async/NkkinSqlite.Async.csproj -c Release -o artifacts/packages
+          dotnet pack NkkinSqlite/src/NkkinSqlite.SourceGenerators/NkkinSqlite.SourceGenerators.csproj -c Release -o artifacts/packages
+          dotnet pack NkkinSqlite/src/NkkinSqlite.RawProvider/NkkinSqlite.RawProvider.csproj -c Release -o artifacts/packages
+          dotnet pack NkkinSqlite.Native/src/NkkinSqlite.Native/NkkinSqlite.Native.csproj -c Release -o artifacts/packages
+      - name: Verify package contents, versions and dependency graph
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          import xml.etree.ElementTree as ET
+          root = Path('artifacts/packages')
+          expected = {'NkkinSoft.Sqlite': '2.1.0',
+                      'NkkinSoft.Sqlite.Async': '2.1.0',
+                      'NkkinSoft.Sqlite.SourceGenerators': '2.1.0',
+                      'NkkinSoft.Sqlite.Raw': '1.3.1',
+                      'NkkinSoft.Sqlite.RawProvider': '2.1.0'}
+          actual = {}
+          for p in root.glob('*.nupkg'):
+              with zipfile.ZipFile(p) as z:
+                  assert z.testzip() is None, p
+                  names = z.namelist()
+                  ns = next(n for n in names if n.endswith('.nuspec'))
+                  meta = ET.fromstring(z.read(ns)).find('{*}metadata')
+                  pkg, version = meta.find('{*}id').text, meta.find('{*}version').text
+                  assert pkg in expected and version == expected[pkg], (pkg, version)
+                  assert pkg not in actual, pkg
+                  assert 'PACKAGE-README.md' in names and 'icon.png' in names, pkg
+                  deps = [(d.attrib['id'], d.attrib['version']) for d in meta.findall('.//{*}dependency')]
+                  if pkg == 'NkkinSoft.Sqlite.SourceGenerators':
+                      assert any(n.startswith('analyzers/dotnet/cs/') and n.endswith('.dll') for n in names), pkg
+                      assert any(n.startswith('buildTransitive/') and n.endswith('.targets') for n in names), pkg
+                  else:
+                      for tfm in ('net10.0','net11.0'):
+                          assert any(n.startswith(f'lib/{tfm}/') and n.endswith('.dll') for n in names), (pkg, tfm)
+                      symbols = root / (p.stem + '.snupkg')
+                      assert symbols.exists(), symbols
+                      with zipfile.ZipFile(symbols) as sym:
+                          assert sym.testzip() is None and any(n.endswith('.pdb') for n in sym.namelist()), symbols
+                  actual[pkg] = (version, deps)
+                  print(pkg, version, deps)
+          assert set(actual) == set(expected), actual
+          for pkg, dependency, version in [('NkkinSoft.Sqlite.RawProvider','NkkinSoft.Sqlite.Raw','1.3.1'),
+                                            ('NkkinSoft.Sqlite.Async','NkkinSoft.Sqlite','2.1.0')]:
+              matches = [v for name, v in actual[pkg][1] if name.lower() == dependency.lower()]
+              assert matches and all(v.lstrip('[(').split(',')[0].rstrip('])') == version for v in matches), (pkg, matches)
+          PY
+      - name: Run actual package consumer smoke tests for both providers and runtimes
+        run: |
+          set -euo pipefail
+          feed="$PWD/artifacts/packages"
+          smoke="$RUNNER_TEMP/sqlite-consumers"
+          mkdir -p "$smoke"
+          cat > "$smoke/NuGet.Config" <<EOF
+          <configuration><packageSources><clear/><add key="local" value="$feed"/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/></packageSources></configuration>
+          EOF
+          for provider in pcl raw; do
+            for tfm in net10.0 net11.0; do
+              dir="$smoke/$provider-$tfm"
+              mkdir -p "$dir"
+              cp tests/NkkinSqlite.AotSmokeTest/Program.cs "$dir/Program.cs"
+              if [ "$provider" = raw ]; then
+                pkg=NkkinSoft.Sqlite.RawProvider
+                extra='<DefineConstants>NKKINSOFT_RAW</DefineConstants>'
+              else
+                pkg=NkkinSoft.Sqlite.Async
+                extra=''
+              fi
+              cat > "$dir/Consumer.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType><TargetFramework>$tfm</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+              <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+              <LangVersion>15</LangVersion>$extra
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="$pkg" Version="2.1.0" />
+              <PackageReference Include="NkkinSoft.Sqlite.SourceGenerators" Version="2.1.0" />
+            </ItemGroup>
+          </Project>
+          EOF
+              dotnet restore "$dir/Consumer.csproj" --configfile "$smoke/NuGet.Config"
+              dotnet run --project "$dir/Consumer.csproj" -c Release --no-restore
+            done
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: validated-sqlite-2.1.0
+          path: artifacts/packages/
+          if-no-files-found: error
+  tag-and-dispatch:
+    needs: validate
+    if: github.repository == 'Nkkinsoft/NkkinSqlite' && github.ref == 'refs/heads/release-helper/v2.1.0'
+    permissions:
+      contents: write
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Create release tag at validated main commit
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')" = "$TARGET_SHA"
+          gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$TARGET_SHA" --jq '.ref'
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')" = "$TARGET_SHA"
+      - name: Run existing release CI on exact tag
+        run: gh workflow run ci.yml --repo "$GH_REPO" --ref "$TAG"
